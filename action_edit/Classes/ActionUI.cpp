@@ -356,7 +356,7 @@ ActionUI::~ActionUI()
 void ActionUI::init(SDL_Renderer* renderer)
 {
 	_renderer = renderer;
-	TryLoadInitialResources();
+ 
 }
 
 std::string ActionUI::GetActivePlistKey() const
@@ -368,81 +368,7 @@ std::string ActionUI::GetActivePlistKey() const
 	return _loadedSprites[_activeSpriteIndex].path;
 }
 
-void ActionUI::TryLoadInitialResources()
-{
-	std::string resDir = SimpleFileDialog::GetDefaultDir();
-	if (resDir.empty()) return;
-
-	if (resDir.back() != '/' && resDir.back() != '\\')
-	{
-		resDir += '/';
-	}
-
-	std::vector<std::string> candidates;
-
-#if defined(_WIN32)
-	std::string searchPath = resDir + "*";
-	WIN32_FIND_DATAA fd;
-	HANDLE hFind = FindFirstFileA(searchPath.c_str(), &fd);
-	if (hFind != INVALID_HANDLE_VALUE)
-	{
-		do
-		{
-			std::string fname = fd.cFileName;
-			if (fname == "." || fname == "..") continue;
-			if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-			{
-				candidates.push_back(resDir + fname);
-			}
-		} while (FindNextFileA(hFind, &fd));
-		FindClose(hFind);
-	}
-#else
-	DIR* dir = opendir(resDir.c_str());
-	if (dir)
-	{
-		struct dirent* ent;
-		while ((ent = readdir(dir)) != nullptr)
-		{
-			std::string fname = ent->d_name;
-			if (fname == "." || fname == "..") continue;
-
-			std::string full = resDir + fname;
-			struct stat st;
-			if (stat(full.c_str(), &st) == 0 && S_ISREG(st.st_mode))
-			{
-				candidates.push_back(full);
-			}
-		}
-		closedir(dir);
-	}
-#endif
-
-	std::sort(candidates.begin(), candidates.end());
-
-	for (const auto& p : candidates)
-	{
-		size_t dot = p.find_last_of('.');
-		if (dot == std::string::npos) continue;
-
-		std::string ext = p.substr(dot);
-		std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-		if (ext == ".plist")
-		{
-			loadPlist(p);
-		}
-		else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp")
-		{
-			loadImage(p);
-		}
-	}
-
-	if (!_loadedSprites.empty() && _activeSpriteIndex < 0)
-	{
-		SelectSprite(0);
-	}
-}
+ 
 
 void ActionUI::SelectSprite(int index)
 {
@@ -914,13 +840,25 @@ void ActionUI::UpdateSpriteState()
 
 void ActionUI::RecalcMaxTime()
 {
-	float maxT = 1.0f;
+	if (_actions.empty())
+	{
+		_maxTime = 0.0f;
+		_currentTime = 0.0f;
+		_isPlaying = false;
+		return;
+	}
+
+	float maxT = 0.0f;
 	for (const auto& act : _actions)
 	{
-		float endT = act.startTime + act.duration;
+		const float endT = std::max(0.0f, act.startTime) + std::max(0.0f, act.duration);
 		if (endT > maxT) maxT = endT;
 	}
-	_maxTime = maxT + 1.0f;
+	_maxTime = maxT;
+	if (_currentTime > _maxTime)
+	{
+		_currentTime = _maxTime;
+	}
 }
 
 void ActionUI::drawUI()
@@ -1503,6 +1441,7 @@ void ActionUI::DrawRightPanel()
 			stateDirty |= ImGui::DragFloat("Target Y", &act.targetY, 1.0f);
 			break;
 		case ScaleTo:
+		case ScaleBy:
 			stateDirty |= ImGui::DragFloat("Target ScaleX", &act.targetScaleX, 0.02f, 0.05f, 10.0f);
 			stateDirty |= ImGui::DragFloat("Target ScaleY", &act.targetScaleY, 0.02f, 0.05f, 10.0f);
 			break;
@@ -1588,11 +1527,21 @@ void ActionUI::DrawBottomTimeline()
 	ImGui::DragFloat("Speed", &_playSpeed, 0.1f, 0.1f, 5.0f, "%.2fx");
 
 	ImGui::SameLine();
-	float availW = ImGui::GetContentRegionAvail().x;
-	ImGui::SetNextItemWidth(availW - 10.0f);
+	char totalBuf[32];
+	std::snprintf(totalBuf, sizeof(totalBuf), "%.2f s", _maxTime);
+	const ImVec2 totalTextSize = ImGui::CalcTextSize(totalBuf);
+	const float spacing = ImGui::GetStyle().ItemSpacing.x;
+	const float rightReserve = std::max(64.0f, totalTextSize.x + 8.0f);
+	const float sliderW = std::max(60.0f, ImGui::GetContentRegionAvail().x - rightReserve - spacing);
+
+	ImGui::SetNextItemWidth(sliderW);
 	if (ImGui::SliderFloat("##time", &_currentTime, 0.0f, _maxTime, "Time: %.2f s"))
 	{
 		_manualPreviewFrame = false;
 		UpdateSpriteState();
 	}
+
+	ImGui::SameLine();
+	ImGui::AlignTextToFramePadding();
+	ImGui::TextUnformatted(totalBuf);
 }

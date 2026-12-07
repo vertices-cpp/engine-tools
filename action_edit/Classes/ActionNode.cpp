@@ -9,7 +9,9 @@ void EvaluateAction(const ActionNode& action, float currentTime, Sprite& sprite)
     
     // 这个 localTime 是相对这个动作开始的时间
     float localTime = currentTime - action.startTime;
-    float progress = std::min(localTime / action.duration, 1.0f);
+	float progress = (action.duration > 0.0f)
+		? std::min(std::max(0.0f, localTime / action.duration), 1.0f)
+		: 1.0f;
 
     switch (action.type) {
     case MoveTo:
@@ -32,9 +34,9 @@ void EvaluateAction(const ActionNode& action, float currentTime, Sprite& sprite)
         sprite.opacity = (uint8_t)(sprite.baseOpacity + (action.targetOpacity - sprite.baseOpacity) * progress);
         break;
         
-    case FadeIn:
-        sprite.opacity = (uint8_t)(255.0f * progress);
-        break;
+	case FadeIn:
+		sprite.opacity = static_cast<uint8_t>(sprite.baseOpacity * progress);
+		break;
 
     case FadeOut:
         sprite.opacity = (uint8_t)(sprite.baseOpacity * (1.0f - progress));
@@ -44,8 +46,9 @@ void EvaluateAction(const ActionNode& action, float currentTime, Sprite& sprite)
 		sprite.rotation = action.targetRotation * progress;
 		break;
 
-	case RotateBy:
-		sprite.rotation = sprite.baseRotation + action.targetRotation * progress;
+	case ScaleBy:
+		sprite.scaleX = sprite.baseScaleX + action.targetScaleX * progress;
+		sprite.scaleY = sprite.baseScaleY + action.targetScaleY * progress;
 		break;
 
 	case Animate:

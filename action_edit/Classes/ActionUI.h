@@ -51,7 +51,7 @@ public:
 
 private:
 	void SelectSprite(int index);
-	void TryLoadInitialResources();
+ 
 
 	void DrawLeftPanel();
 	void DrawCenterCanvas();
@@ -76,7 +76,7 @@ private:
 
 	// 时间轴控制
 	float _currentTime = 0.0f;
-	float _maxTime = 5.0f;
+	float _maxTime = 0.0f;
 	bool _isPlaying = false;
 	float _playSpeed = 1.0f;
 

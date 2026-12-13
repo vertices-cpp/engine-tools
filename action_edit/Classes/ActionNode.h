@@ -1,60 +1,38 @@
 ﻿#ifndef _ACTION_NODE_H_
 #define _ACTION_NODE_H_
-#include "Sprite.h"
 
-#include "act2d_frame_cache.h"
-
+#include <cstdint>
 #include <string>
 #include <vector>
-#include <unordered_map>
+#include "Sprite.h"
+#include "act2d_frame_cache.h"
 
- 
+// 统一刻度条目：每个条目代表在指定刻度 tick 下的直接状态设置（action_001 ~ action_n）
+struct ActionStep
+{
+	std::string name = "action_001";
+	int tick = 0;
 
-enum ActionType {
-    MoveTo, MoveBy,
-    ScaleTo, ScaleBy,
-    FadeTo, FadeIn, FadeOut,
-    RotateTo, RotateBy,
-    DelayTime,
-    Animate,
-    Spawn
-};
- 
+	float x = 0.0f;
+	float y = 0.0f;
+	float scaleX = 1.0f;
+	float scaleY = 1.0f;
+	float rotation = 0.0f;
+	uint8_t opacity = 255;
 
-struct ActionNode {
-	int  startFrameIndex = 0;
-    std::string name = "New Action"; // 动作名称
-    ActionType type = MoveTo;
-    
-    float startTime = 0.0f;
-    float duration = 1.0f;
-
-    // 目标参数
-    float targetX = 0.0f;
-    float targetY = 0.0f;
-    
-    // 👇 补上这两个报错缺失的变量
-    float targetScaleX = 1.0f;
-    float targetScaleY = 1.0f; // 报错 1 的修复
-    float targetOpacity = 255.0f;
-    float targetRotation = 0.0f; // 报错 2 的修复
-
-    // 动画帧数据
-	struct FrameData {
-		float u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
-		float offsetX = 0.0f, offsetY = 0.0f;
-		float sourceW = 0.0f, sourceH = 0.0f; // ★ 新增
-	};
-    std::vector<FrameData> frames;
-    float frameRate = 12.0f;
-
-    // 并发容器
-    std::vector<ActionNode> children;
+	// 纹理/子帧切换信息（若使用 plist 图集帧，则记录索引与名称；offset 只在渲染阶段应用）
+	int frameIndex = -1;
+	std::string frameName;
 };
 
-void EvaluateAction(const ActionNode& action, float currentTime, Sprite& sprite);
-
-
- 
+// 按当前刻度推算精灵状态：从 baseSprite 出发，应用所有 tick <= currentTick 的条目，
+// 中间未设置条目的刻度自动沿用最近一次设置的结果。
+void EvaluateActionSteps(
+	int currentTick,
+	const Sprite& baseSprite,
+	const std::vector<ActionStep>& steps,
+	const act2d::SpriteFrameCache* frameCache,
+	const std::string& plistKey,
+	Sprite& outSprite);
 
 #endif

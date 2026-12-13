@@ -2,14 +2,15 @@
 #include "Texture2D.h"
 #include "tinyxml2.h"
 
-// ★ stb_image_write 没有冲突，可以在这里定义一次用于导出图片
+// stb_image_write 没有冲突，可以在这里定义一次用于导出图片
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
-// ?? 注意：由于你的 main.cpp 或 Texture2D.cpp 已经包含过 STB，这里千万别再定义 STB_IMAGE_IMPLEMENTATION
-#include "stb_image.h" 
+// 注意：由于其他编译单元已包含 STB，这里不要再定义 STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 
 #include <algorithm>
+#include <cstdio>
 
 ACT_BEGIN
 

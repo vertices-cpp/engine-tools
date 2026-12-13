@@ -1,13 +1,13 @@
 ﻿#ifndef _ACTION_UI_H_
 #define _ACTION_UI_H_
 
-#include <vector>
 #include <string>
-#include "Texture2D.h"
-#include "Sprite.h"
+#include <vector>
 #include "ActionNode.h"
-#include "act2d_frame_cache.h"
 #include "SimpleFileDialog.h"
+#include "Sprite.h"
+#include "Texture2D.h"
+#include "act2d_frame_cache.h"
 #include "imgui.h"
 
 struct LoadedSpriteItem
@@ -16,6 +16,20 @@ struct LoadedSpriteItem
 	std::string path;
 	Texture2D* texture = nullptr;
 	Sprite state;
+
+	// 每个独立 Sprite 各自维护的刻度条目序列（action_001 ~ action_n）
+	std::vector<ActionStep> steps;
+	int selectedStepIndex = -1;
+
+	// 每个独立 Sprite 各自的时间刻度与播放状态（便于多背景/多精灵来回循环）
+	int currentTick = 0;
+	int maxTick = 0;
+	bool isPlaying = false;
+	float tickAccum = 0.0f;
+
+	// 图集预览帧状态
+	int previewFrameIndex = 0;
+	bool manualPreviewFrame = false;
 };
 
 enum class FileDialogMode
@@ -50,8 +64,12 @@ public:
 	void SaveToJson(const std::string& path);
 
 private:
+	LoadedSpriteItem* GetActiveSpriteItem();
+	const LoadedSpriteItem* GetActiveSpriteItem() const;
+
 	void SelectSprite(int index);
- 
+	void AppendStepForItem(LoadedSpriteItem& item, int tick, int frameIndex);
+	void RebuildStepNames(LoadedSpriteItem& item);
 
 	void DrawLeftPanel();
 	void DrawCenterCanvas();
@@ -59,7 +77,7 @@ private:
 	void DrawBottomTimeline();
 
 	void UpdateSpriteState();
-	void RecalcMaxTime();
+	void RecalcMaxTick();
 
 private:
 	SDL_Renderer* _renderer = nullptr;
@@ -71,18 +89,9 @@ private:
 	std::vector<LoadedSpriteItem> _loadedSprites;
 	int _activeSpriteIndex = -1;
 
-	std::vector<ActionNode> _actions;
-	int _selectedActionIndex = -1;
-
-	// 时间轴控制
-	float _currentTime = 0.0f;
-	float _maxTime = 0.0f;
-	bool _isPlaying = false;
+	// 播放步进参数（每秒走多少个刻度）
+	float _ticksPerSecond = 12.0f;
 	float _playSpeed = 1.0f;
-
-	// 预览帧控制
-	int _previewFrameIndex = 0;
-	bool _manualPreviewFrame = false;
 
 	// 面板与画布视图状态
 	CoordMode _coordMode = CoordMode::Cocos2dx;

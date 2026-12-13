@@ -1,16 +1,16 @@
 ﻿#include "ActionUI.h"
 #include "imgui.h"
-#include "tinyxml2.h"
 #include "stb_image.h"
+#include "tinyxml2.h"
 
 #include <algorithm>
-#include <iomanip>
-#include <fstream>
-#include <sstream>
-#include <cstdlib>
-#include <cmath>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -23,11 +23,11 @@
 #include <unistd.h>
 #endif
 
-namespace
+namespace action_ui_fn
 {
 	std::string GetFileNameFromPath(const std::string& path)
 	{
-		size_t pos = path.find_last_of("/\\");
+		const size_t pos = path.find_last_of("/\\");
 		if (pos != std::string::npos)
 		{
 			return path.substr(pos + 1);
@@ -67,7 +67,7 @@ namespace
 				for (tinyxml2::XMLElement* mk = md->FirstChildElement("key"); mk; mk = mk->NextSiblingElement("key"))
 				{
 					if (!mk->GetText()) continue;
-					std::string mKey = mk->GetText();
+					const std::string mKey = mk->GetText();
 					if (mKey == "textureFileName" || mKey == "realTextureFileName")
 					{
 						tinyxml2::XMLElement* val = mk->NextSiblingElement("string");
@@ -125,7 +125,7 @@ namespace
 			++pos;
 		}
 		char* endPtr = nullptr;
-		double v = std::strtod(block.c_str() + pos, &endPtr);
+		const double v = std::strtod(block.c_str() + pos, &endPtr);
 		if (endPtr == block.c_str() + pos) return false;
 		outVal = static_cast<float>(v);
 		return true;
@@ -145,10 +145,10 @@ namespace
 		std::string res;
 		while (pos < block.size())
 		{
-			char c = block[pos++];
+			const char c = block[pos++];
 			if (c == '\\' && pos < block.size())
 			{
-				char esc = block[pos++];
+				const char esc = block[pos++];
 				switch (esc)
 				{
 				case '"':  res.push_back('"'); break;
@@ -170,59 +170,6 @@ namespace
 			}
 		}
 		return false;
-	}
-
-	ActionType ParseActionType(const std::string& s)
-	{
-		if (s == "MoveTo")    return MoveTo;
-		if (s == "MoveBy")    return MoveBy;
-		if (s == "ScaleTo")   return ScaleTo;
-		if (s == "ScaleBy")   return ScaleBy;
-		if (s == "FadeTo")    return FadeTo;
-		if (s == "FadeIn")    return FadeIn;
-		if (s == "FadeOut")   return FadeOut;
-		if (s == "RotateTo")  return RotateTo;
-		if (s == "RotateBy")  return RotateBy;
-		if (s == "DelayTime") return DelayTime;
-		if (s == "Animate")   return Animate;
-		if (s == "Spawn")     return Spawn;
-		return MoveTo;
-	}
-
-	void ParseActionFramesArray(const std::string& nodeText, ActionNode& act)
-	{
-		act.frames.clear();
-		const size_t keyPos = nodeText.find("\"frames\"");
-		if (keyPos == std::string::npos) return;
-		const size_t arrStart = nodeText.find('[', keyPos);
-		if (arrStart == std::string::npos) return;
-		const size_t arrEnd = nodeText.find(']', arrStart);
-		if (arrEnd == std::string::npos) return;
-
-		const std::string arrBody = nodeText.substr(arrStart + 1, arrEnd - arrStart - 1);
-		size_t cur = 0;
-		while (cur < arrBody.size())
-		{
-			size_t objStart = arrBody.find('{', cur);
-			if (objStart == std::string::npos) break;
-			size_t objEnd = arrBody.find('}', objStart);
-			if (objEnd == std::string::npos) break;
-
-			const std::string item = arrBody.substr(objStart, objEnd - objStart + 1);
-			ActionNode::FrameData fd{};
-			float tmp = 0.0f;
-			if (ExtractJsonNumber(item, "u0", tmp)) fd.u0 = tmp;
-			if (ExtractJsonNumber(item, "v0", tmp)) fd.v0 = tmp;
-			if (ExtractJsonNumber(item, "u1", tmp)) fd.u1 = tmp;
-			if (ExtractJsonNumber(item, "v1", tmp)) fd.v1 = tmp;
-			if (ExtractJsonNumber(item, "offsetX", tmp)) fd.offsetX = tmp;
-			if (ExtractJsonNumber(item, "offsetY", tmp)) fd.offsetY = tmp;
-			if (ExtractJsonNumber(item, "sourceW", tmp)) fd.sourceW = tmp;
-			if (ExtractJsonNumber(item, "sourceH", tmp)) fd.sourceH = tmp;
-			act.frames.push_back(fd);
-
-			cur = objEnd + 1;
-		}
 	}
 
 	std::string EscapeJsonString(const std::string& input)
@@ -257,89 +204,17 @@ namespace
 		return oss.str();
 	}
 
-	const char* ActionTypeToString(ActionType type)
+	std::string FormatStepName(size_t index1Based)
 	{
-		switch (type)
-		{
-		case MoveTo:    return "MoveTo";
-		case MoveBy:    return "MoveBy";
-		case ScaleTo:   return "ScaleTo";
-		case ScaleBy:   return "ScaleBy";
-		case FadeTo:    return "FadeTo";
-		case FadeIn:    return "FadeIn";
-		case FadeOut:   return "FadeOut";
-		case RotateTo:  return "RotateTo";
-		case RotateBy:  return "RotateBy";
-		case DelayTime: return "DelayTime";
-		case Animate:   return "Animate";
-		case Spawn:     return "Spawn";
-		default:        return "Unknown";
-		}
-	}
-
-	void WriteActionNodeJson(std::ostream& out, const ActionNode& act, int indentLevel)
-	{
-		const std::string pad(indentLevel * 2, ' ');
-		const std::string innerPad((indentLevel + 1) * 2, ' ');
-		const std::string itemPad((indentLevel + 2) * 2, ' ');
-
-		out << pad << "{\n";
-		out << innerPad << "\"name\": \"" << EscapeJsonString(act.name) << "\",\n";
-		out << innerPad << "\"type\": \"" << ActionTypeToString(act.type) << "\",\n";
-		out << innerPad << "\"startTime\": " << act.startTime << ",\n";
-		out << innerPad << "\"duration\": " << act.duration << ",\n";
-		out << innerPad << "\"targetX\": " << act.targetX << ",\n";
-		out << innerPad << "\"targetY\": " << act.targetY << ",\n";
-		out << innerPad << "\"targetScaleX\": " << act.targetScaleX << ",\n";
-		out << innerPad << "\"targetScaleY\": " << act.targetScaleY << ",\n";
-		out << innerPad << "\"targetOpacity\": " << act.targetOpacity << ",\n";
-		out << innerPad << "\"targetRotation\": " << act.targetRotation << ",\n";
-		out << innerPad << "\"frameRate\": " << act.frameRate << ",\n";
-
-		out << innerPad << "\"frames\": [";
-		if (!act.frames.empty())
-		{
-			out << "\n";
-			for (size_t i = 0; i < act.frames.size(); ++i)
-			{
-				const auto& f = act.frames[i];
-				out << itemPad << "{ \"u0\": " << f.u0
-					<< ", \"v0\": " << f.v0
-					<< ", \"u1\": " << f.u1
-					<< ", \"v1\": " << f.v1
-					<< ", \"offsetX\": " << f.offsetX
-					<< ", \"offsetY\": " << f.offsetY
-					<< ", \"sourceW\": " << f.sourceW
-					<< ", \"sourceH\": " << f.sourceH << " }";
-				if (i + 1 < act.frames.size()) out << ",";
-				out << "\n";
-			}
-			out << innerPad;
-		}
-		out << "],\n";
-
-		out << innerPad << "\"children\": [";
-		if (!act.children.empty())
-		{
-			out << "\n";
-			for (size_t i = 0; i < act.children.size(); ++i)
-			{
-				WriteActionNodeJson(out, act.children[i], indentLevel + 2);
-				if (i + 1 < act.children.size()) out << ",";
-				out << "\n";
-			}
-			out << innerPad;
-		}
-		out << "]\n";
-
-		out << pad << "}";
+		char buf[32];
+		std::snprintf(buf, sizeof(buf), "action_%03zu", index1Based);
+		return std::string(buf);
 	}
 }
 
-ActionUI::ActionUI()
-{
-	_manualPreviewFrame = false;
-}
+using namespace action_ui_fn;
+
+ActionUI::ActionUI() = default;
 
 ActionUI::~ActionUI()
 {
@@ -356,27 +231,89 @@ ActionUI::~ActionUI()
 void ActionUI::init(SDL_Renderer* renderer)
 {
 	_renderer = renderer;
- 
+}
+
+LoadedSpriteItem* ActionUI::GetActiveSpriteItem()
+{
+	if (_activeSpriteIndex < 0 || _activeSpriteIndex >= static_cast<int>(_loadedSprites.size()))
+	{
+		return nullptr;
+	}
+	return &_loadedSprites[_activeSpriteIndex];
+}
+
+const LoadedSpriteItem* ActionUI::GetActiveSpriteItem() const
+{
+	if (_activeSpriteIndex < 0 || _activeSpriteIndex >= static_cast<int>(_loadedSprites.size()))
+	{
+		return nullptr;
+	}
+	return &_loadedSprites[_activeSpriteIndex];
 }
 
 std::string ActionUI::GetActivePlistKey() const
 {
-	if (_activeSpriteIndex < 0 || _activeSpriteIndex >= static_cast<int>(_loadedSprites.size()))
-	{
-		return "";
-	}
-	return _loadedSprites[_activeSpriteIndex].path;
+	const LoadedSpriteItem* item = GetActiveSpriteItem();
+	return item ? item->path : std::string();
 }
 
- 
+void ActionUI::RebuildStepNames(LoadedSpriteItem& item)
+{
+	for (size_t i = 0; i < item.steps.size(); ++i)
+	{
+		item.steps[i].name = FormatStepName(i + 1);
+	}
+}
+
+void ActionUI::AppendStepForItem(LoadedSpriteItem& item, int tick, int frameIndex)
+{
+	ActionStep step;
+	step.tick = std::max(0, tick);
+
+	// 默认以上一个条目的结果为准；若还没有条目，则继承当前精灵/基础状态
+	if (!item.steps.empty())
+	{
+		const ActionStep& prev = item.steps.back();
+		step.x = prev.x;
+		step.y = prev.y;
+		step.scaleX = prev.scaleX;
+		step.scaleY = prev.scaleY;
+		step.rotation = prev.rotation;
+		step.opacity = prev.opacity;
+		step.frameIndex = prev.frameIndex;
+		step.frameName = prev.frameName;
+	}
+	else
+	{
+		step.x = item.state.x;
+		step.y = item.state.y;
+		step.scaleX = item.state.scaleX;
+		step.scaleY = item.state.scaleY;
+		step.rotation = item.state.rotation;
+		step.opacity = item.state.opacity;
+	}
+
+	if (frameIndex >= 0)
+	{
+		step.frameIndex = frameIndex;
+		if (const act2d::SpriteFrame* sf = _frameCache.getFrameAt(item.path, static_cast<size_t>(frameIndex)))
+		{
+			step.frameName = sf->name;
+		}
+	}
+
+	item.steps.push_back(step);
+	RebuildStepNames(item);
+	item.selectedStepIndex = static_cast<int>(item.steps.size()) - 1;
+}
 
 void ActionUI::SelectSprite(int index)
 {
 	if (index < 0 || index >= static_cast<int>(_loadedSprites.size())) return;
 
-	if (_activeSpriteIndex >= 0 && _activeSpriteIndex < static_cast<int>(_loadedSprites.size()))
+	if (LoadedSpriteItem* prevItem = GetActiveSpriteItem())
 	{
-		_loadedSprites[_activeSpriteIndex].state = _sprite;
+		prevItem->state = _sprite;
 	}
 
 	_activeSpriteIndex = index;
@@ -389,16 +326,6 @@ void ActionUI::SelectSprite(int index)
 		_sprite.texture = _texture;
 	}
 
-	const size_t count = _frameCache.frameCount(item.path);
-	if (count > 0)
-	{
-		_previewFrameIndex = std::max(0, std::min(_previewFrameIndex, static_cast<int>(count) - 1));
-	}
-	else
-	{
-		_previewFrameIndex = 0;
-	}
-
 	UpdateSpriteState();
 }
 
@@ -409,7 +336,7 @@ void ActionUI::loadPlist(const std::string& path)
 	const std::string texName = ParsePlistTextureFileName(path);
 	const std::string firstFrameName = ParsePlistFirstFrameName(path);
 
-	size_t slash = path.find_last_of("/\\");
+	const size_t slash = path.find_last_of("/\\");
 	const std::string baseDir = (slash == std::string::npos) ? "" : path.substr(0, slash + 1);
 
 	Texture2D* tex = nullptr;
@@ -445,6 +372,7 @@ void ActionUI::loadPlist(const std::string& path)
 
 	if (!tex) return;
 
+	// plist 读入与时间解绑，仅按帧顺序存入缓存
 	_frameCache.loadPlist(path, tex);
 	if (fallbackSingleFrame && _frameCache.frameCount(path) == 0 && texW > 0 && texH > 0)
 	{
@@ -456,7 +384,8 @@ void ActionUI::loadPlist(const std::string& path)
 		_frameCache.insertFrame(path, single);
 	}
 
-	if (_frameCache.frameCount(path) == 0)
+	const size_t frameCount = _frameCache.frameCount(path);
+	if (frameCount == 0)
 	{
 		delete tex;
 		return;
@@ -467,9 +396,6 @@ void ActionUI::loadPlist(const std::string& path)
 	const Size firstSize = (firstFrame && firstFrame->sourceSize.w > 0.0f && firstFrame->sourceSize.h > 0.0f)
 		? firstFrame->sourceSize
 		: Size(firstRect.w, firstRect.h);
-
-	_previewFrameIndex = 0;
-	_manualPreviewFrame = false;
 
 	LoadedSpriteItem item;
 	item.name = GetFileNameFromPath(path);
@@ -482,8 +408,26 @@ void ActionUI::loadPlist(const std::string& path)
 	item.state.y = firstSize.h * 0.5f;
 	item.state.saveBaseState();
 
+	// 检测到 plist 多帧：每帧至少占 1 个刻度（1, 2, ..., frameCount），不从 0 起步也不重叠
+	for (size_t i = 0; i < frameCount; ++i)
+	{
+		AppendStepForItem(item, 1, static_cast<int>(i));
+	}
+	item.selectedStepIndex = 0;
+	item.currentTick = 1;
+
 	_loadedSprites.push_back(item);
-	SelectSprite(static_cast<int>(_loadedSprites.size()) - 1);
+	_activeSpriteIndex = static_cast<int>(_loadedSprites.size()) - 1;
+	LoadedSpriteItem* active = GetActiveSpriteItem();
+	_texture = active->texture;
+	_sprite = active->state;
+	if (!_sprite.texture)
+	{
+		_sprite.texture = _texture;
+	}
+
+	RecalcMaxTick();
+	UpdateSpriteState();
 }
 
 void ActionUI::loadImage(const std::string& path)
@@ -508,6 +452,9 @@ void ActionUI::loadImage(const std::string& path)
 	item.state.x = w * 0.5f;
 	item.state.y = h * 0.5f;
 	item.state.saveBaseState();
+
+	AppendStepForItem(item, 0, -1);
+	item.maxTick = 0;
 
 	_loadedSprites.push_back(item);
 	SelectSprite(static_cast<int>(_loadedSprites.size()) - 1);
@@ -541,8 +488,6 @@ void ActionUI::RemoveSprite(int index)
 	if (_loadedSprites.empty())
 	{
 		_activeSpriteIndex = -1;
-		_previewFrameIndex = 0;
-		_manualPreviewFrame = false;
 		_sprite = Sprite{};
 		UpdateSpriteState();
 		return;
@@ -570,6 +515,9 @@ void ActionUI::loadJson(const std::string& path)
 	const std::string content = ss.str();
 	if (content.empty()) return;
 
+	LoadedSpriteItem* item = GetActiveSpriteItem();
+	if (!item) return;
+
 	const size_t spritePos = content.find("\"sprite\"");
 	if (spritePos != std::string::npos)
 	{
@@ -581,6 +529,9 @@ void ActionUI::loadJson(const std::string& path)
 			float val = 0.0f;
 			if (ExtractJsonNumber(spBlock, "baseX", val)) _sprite.baseX = val;
 			if (ExtractJsonNumber(spBlock, "baseY", val)) _sprite.baseY = val;
+			if (ExtractJsonNumber(spBlock, "baseScaleX", val)) _sprite.baseScaleX = val;
+			if (ExtractJsonNumber(spBlock, "baseScaleY", val)) _sprite.baseScaleY = val;
+			if (ExtractJsonNumber(spBlock, "baseRotation", val)) _sprite.baseRotation = val;
 			if (ExtractJsonNumber(spBlock, "baseOpacity", val))
 			{
 				_sprite.baseOpacity = static_cast<uint8_t>(std::max(0.0f, std::min(255.0f, val)));
@@ -588,26 +539,13 @@ void ActionUI::loadJson(const std::string& path)
 		}
 	}
 
-	const size_t tlPos = content.find("\"timeline\"");
-	if (tlPos != std::string::npos)
-	{
-		const size_t tlStart = content.find('{', tlPos);
-		const size_t tlEnd = (tlStart != std::string::npos) ? content.find('}', tlStart) : std::string::npos;
-		if (tlStart != std::string::npos && tlEnd != std::string::npos)
-		{
-			const std::string tlBlock = content.substr(tlStart, tlEnd - tlStart + 1);
-			float val = 0.0f;
-			if (ExtractJsonNumber(tlBlock, "playSpeed", val) && val > 0.0f) _playSpeed = val;
-		}
-	}
+	item->steps.clear();
+	item->selectedStepIndex = -1;
 
-	_actions.clear();
-	_selectedActionIndex = -1;
-
-	const size_t actionsPos = content.find("\"actions\"");
-	if (actionsPos != std::string::npos)
+	const size_t stepsPos = content.find("\"steps\"");
+	if (stepsPos != std::string::npos)
 	{
-		const size_t arrStart = content.find('[', actionsPos);
+		const size_t arrStart = content.find('[', stepsPos);
 		if (arrStart != std::string::npos)
 		{
 			int depth = 0;
@@ -617,7 +555,7 @@ void ActionUI::loadJson(const std::string& path)
 
 			for (size_t i = arrStart + 1; i < content.size(); ++i)
 			{
-				char c = content[i];
+				const char c = content[i];
 				if (inString)
 				{
 					if (escape) escape = false;
@@ -640,33 +578,27 @@ void ActionUI::loadJson(const std::string& path)
 					--depth;
 					if (depth == 0 && objStart != std::string::npos)
 					{
-						const std::string actBlock = content.substr(objStart, i - objStart + 1);
-						ActionNode act{};
-						std::string strVal;
+						const std::string block = content.substr(objStart, i - objStart + 1);
+						ActionStep step;
 						float numVal = 0.0f;
+						std::string strVal;
 
-						if (ExtractJsonString(actBlock, "name", strVal)) act.name = strVal;
-						if (ExtractJsonString(actBlock, "type", strVal))
-						{
-							act.type = ParseActionType(strVal);
+						if (ExtractJsonNumber(block, "tick", numVal)) {
+							step.tick = std::max(0, std::min(99999, static_cast<int>(numVal)));
 						}
-						else if (ExtractJsonNumber(actBlock, "type", numVal))
+						if (ExtractJsonNumber(block, "x", numVal)) step.x = numVal;
+						if (ExtractJsonNumber(block, "y", numVal)) step.y = numVal;
+						if (ExtractJsonNumber(block, "scaleX", numVal)) step.scaleX = numVal;
+						if (ExtractJsonNumber(block, "scaleY", numVal)) step.scaleY = numVal;
+						if (ExtractJsonNumber(block, "rotation", numVal)) step.rotation = numVal;
+						if (ExtractJsonNumber(block, "opacity", numVal))
 						{
-							act.type = static_cast<ActionType>(static_cast<int>(numVal));
+							step.opacity = static_cast<uint8_t>(std::max(0.0f, std::min(255.0f, numVal)));
 						}
+						if (ExtractJsonNumber(block, "frameIndex", numVal)) step.frameIndex = static_cast<int>(numVal);
+						if (ExtractJsonString(block, "frameName", strVal)) step.frameName = strVal;
 
-						if (ExtractJsonNumber(actBlock, "startTime", numVal)) act.startTime = numVal;
-						if (ExtractJsonNumber(actBlock, "duration", numVal)) act.duration = std::max(0.01f, numVal);
-						if (ExtractJsonNumber(actBlock, "targetX", numVal)) act.targetX = numVal;
-						if (ExtractJsonNumber(actBlock, "targetY", numVal)) act.targetY = numVal;
-						if (ExtractJsonNumber(actBlock, "targetScaleX", numVal)) act.targetScaleX = numVal;
-						if (ExtractJsonNumber(actBlock, "targetScaleY", numVal)) act.targetScaleY = numVal;
-						if (ExtractJsonNumber(actBlock, "targetOpacity", numVal)) act.targetOpacity = numVal;
-						if (ExtractJsonNumber(actBlock, "targetRotation", numVal)) act.targetRotation = numVal;
-						if (ExtractJsonNumber(actBlock, "frameRate", numVal)) act.frameRate = numVal;
-
-						ParseActionFramesArray(actBlock, act);
-						_actions.push_back(act);
+						item->steps.push_back(step);
 						objStart = std::string::npos;
 					}
 				}
@@ -678,13 +610,12 @@ void ActionUI::loadJson(const std::string& path)
 		}
 	}
 
-	if (!_actions.empty())
-	{
-		_selectedActionIndex = 0;
-	}
-	_currentTime = 0.0f;
-	_isPlaying = false;
-	RecalcMaxTime();
+	RebuildStepNames(*item);
+	item->selectedStepIndex = item->steps.empty() ? -1 : 0;
+	item->currentTick = 0;
+	item->isPlaying = false;
+	item->tickAccum = 0.0f;
+	RecalcMaxTick();
 	UpdateSpriteState();
 }
 
@@ -693,63 +624,49 @@ void ActionUI::SaveToJson(const std::string& path)
 	std::ofstream ofs(path.c_str(), std::ios::out | std::ios::trunc);
 	if (!ofs.is_open()) return;
 
+	const LoadedSpriteItem* item = GetActiveSpriteItem();
+
 	ofs << std::fixed << std::setprecision(4);
 	ofs << "{\n";
 
 	ofs << "  \"sprite\": {\n";
+	ofs << "    \"name\": \"" << EscapeJsonString(item ? item->name : "") << "\",\n";
+	ofs << "    \"path\": \"" << EscapeJsonString(item ? item->path : "") << "\",\n";
 	ofs << "    \"visible\": " << (_sprite.visible ? "true" : "false") << ",\n";
 	ofs << "    \"baseX\": " << _sprite.baseX << ",\n";
 	ofs << "    \"baseY\": " << _sprite.baseY << ",\n";
+	ofs << "    \"baseScaleX\": " << _sprite.baseScaleX << ",\n";
+	ofs << "    \"baseScaleY\": " << _sprite.baseScaleY << ",\n";
+	ofs << "    \"baseRotation\": " << _sprite.baseRotation << ",\n";
 	ofs << "    \"baseOpacity\": " << static_cast<int>(_sprite.baseOpacity) << ",\n";
 	ofs << "    \"x\": " << _sprite.x << ",\n";
 	ofs << "    \"y\": " << _sprite.y << ",\n";
 	ofs << "    \"scaleX\": " << _sprite.scaleX << ",\n";
 	ofs << "    \"scaleY\": " << _sprite.scaleY << ",\n";
 	ofs << "    \"rotation\": " << _sprite.rotation << ",\n";
-	ofs << "    \"opacity\": " << static_cast<int>(_sprite.opacity) << ",\n";
-	ofs << "    \"contentSize\": { \"w\": " << _sprite.contentSize.w
-		<< ", \"h\": " << _sprite.contentSize.h << " },\n";
-	ofs << "    \"uvRect\": { \"x\": " << _sprite.uvRect.x
-		<< ", \"y\": " << _sprite.uvRect.y
-		<< ", \"w\": " << _sprite.uvRect.w
-		<< ", \"h\": " << _sprite.uvRect.h << " }\n";
+	ofs << "    \"opacity\": " << static_cast<int>(_sprite.opacity) << "\n";
 	ofs << "  },\n";
 
-	ofs << "  \"timeline\": {\n";
-	ofs << "    \"maxTime\": " << _maxTime << ",\n";
-	ofs << "    \"playSpeed\": " << _playSpeed << "\n";
-	ofs << "  },\n";
-
-	const std::vector<act2d::SpriteFrame> exportedFrames = _frameCache.collectPlistFrames(GetActivePlistKey());
-	ofs << "  \"spriteFrames\": [";
-	if (!exportedFrames.empty())
+	ofs << "  \"steps\": [";
+	if (item && !item->steps.empty())
 	{
 		ofs << "\n";
-		for (size_t i = 0; i < exportedFrames.size(); ++i)
+		for (size_t i = 0; i < item->steps.size(); ++i)
 		{
-			const auto& sf = exportedFrames[i];
-			ofs << "    { \"name\": \"" << EscapeJsonString(sf.name) << "\""
-				<< ", \"rect\": { \"x\": " << sf.rect.x
-				<< ", \"y\": " << sf.rect.y
-				<< ", \"w\": " << sf.rect.w
-				<< ", \"h\": " << sf.rect.h << " }"
-				<< ", \"offset\": { \"x\": " << sf.offset.x
-				<< ", \"y\": " << sf.offset.y << " } }";
-			if (i + 1 < exportedFrames.size()) ofs << ",";
-			ofs << "\n";
-		}
-		ofs << "  ";
-	}
-	ofs << "],\n";
-
-	ofs << "  \"actions\": [";
-	if (!_actions.empty())
-	{
-		ofs << "\n";
-		for (size_t i = 0; i < _actions.size(); ++i)
-		{
-			WriteActionNodeJson(ofs, _actions[i], 2);
-			if (i + 1 < _actions.size()) ofs << ",";
+			const ActionStep& s = item->steps[i];
+			ofs << "    {\n"
+				<< "      \"name\": \"" << EscapeJsonString(s.name) << "\",\n"
+				<< "      \"tick\": " << s.tick << ",\n"
+				<< "      \"x\": " << s.x << ",\n"
+				<< "      \"y\": " << s.y << ",\n"
+				<< "      \"scaleX\": " << s.scaleX << ",\n"
+				<< "      \"scaleY\": " << s.scaleY << ",\n"
+				<< "      \"rotation\": " << s.rotation << ",\n"
+				<< "      \"opacity\": " << static_cast<int>(s.opacity) << ",\n"
+				<< "      \"frameIndex\": " << s.frameIndex << ",\n"
+				<< "      \"frameName\": \"" << EscapeJsonString(s.frameName) << "\"\n"
+				<< "    }";
+			if (i + 1 < item->steps.size()) ofs << ",";
 			ofs << "\n";
 		}
 		ofs << "  ";
@@ -762,104 +679,133 @@ void ActionUI::SaveToJson(const std::string& path)
 
 void ActionUI::update(float dt)
 {
-	if (_isPlaying)
+	LoadedSpriteItem* item = GetActiveSpriteItem();
+	if (!item || !item->isPlaying) return;
+
+	if (item->maxTick <= 0 || item->maxTick > 99999)
 	{
-		_currentTime += dt * _playSpeed;
-		if (_currentTime >= _maxTime)
+		item->currentTick = 0;
+		item->isPlaying = false;
+		item->tickAccum = 0.0f;
+		UpdateSpriteState();
+		return;
+	}
+
+	const float stepInterval = 1.0f / std::max(1.0f, _ticksPerSecond * std::max(0.1f, _playSpeed));
+	item->tickAccum += std::max(0.0f, dt);
+
+	bool changed = false;
+	while (item->tickAccum >= stepInterval)
+	{
+		item->tickAccum -= stepInterval;
+		if (item->currentTick < item->maxTick)
 		{
-			_currentTime = 0.0f;
-			_isPlaying = false;
+			++item->currentTick;
+			changed = true;
 		}
+		else
+		{
+			// 只播放一遍：播到末尾后停止，并将进度条（currentTick）移回开始（0）
+			item->currentTick = 0;
+			item->isPlaying = false;
+			item->tickAccum = 0.0f;
+			changed = true;
+			break;
+		}
+	}
+
+	if (changed)
+	{
 		UpdateSpriteState();
 	}
 }
 
 void ActionUI::UpdateSpriteState()
 {
-	_sprite.x = _sprite.baseX;
-	_sprite.y = _sprite.baseY;
-	_sprite.opacity = _sprite.baseOpacity;
-	_sprite.scaleX = _sprite.baseScaleX;
-	_sprite.scaleY = _sprite.baseScaleY;
-	_sprite.rotation = _sprite.baseRotation;
-	_sprite.anchorX = _sprite.baseAnchorX;
-	_sprite.anchorY = _sprite.baseAnchorY;
-
-	_sprite.renderOffsetX = 0.0f;
-	_sprite.renderOffsetY = 0.0f;
-
-	if (!_manualPreviewFrame)
+	LoadedSpriteItem* item = GetActiveSpriteItem();
+	if (!item)
 	{
-		for (const auto& act : _actions)
-		{
-			EvaluateAction(act, _currentTime, _sprite);
-		}
-	}
-
-	bool hasActiveAnimate = false;
-	if (!_manualPreviewFrame)
-	{
-		for (const auto& act : _actions)
-		{
-			if (act.type == Animate && !act.frames.empty() &&
-				_currentTime >= act.startTime && _currentTime <= act.startTime + act.duration)
-			{
-				hasActiveAnimate = true;
-				break;
-			}
-		}
-	}
-
-	const std::string plistKey = GetActivePlistKey();
-	const size_t totalFrames = !plistKey.empty() ? _frameCache.frameCount(plistKey) : 0;
-
-	if (!hasActiveAnimate && totalFrames > 0)
-	{
-		_previewFrameIndex = std::max(0, std::min(_previewFrameIndex, static_cast<int>(totalFrames) - 1));
-		const act2d::SpriteFrame* sf = _frameCache.getFrameAt(plistKey, static_cast<size_t>(_previewFrameIndex));
-		if (sf)
-		{
-			if (sf->texture)
-			{
-				_sprite.texture = sf->texture;
-			}
-			const Size targetSize = (sf->sourceSize.w > 0.0f && sf->sourceSize.h > 0.0f)
-				? sf->sourceSize
-				: Size(sf->rect.w, sf->rect.h);
-			_sprite.uvRect = sf->rect;
-			_sprite.contentSize = targetSize;
-			_sprite.renderOffsetX = sf->offset.x;
-			_sprite.renderOffsetY = sf->offset.y;
-		}
-	}
-	else if (!_sprite.texture)
-	{
-		_sprite.uvRect = Rect(0.0f, 0.0f, _sprite.contentSize.w, _sprite.contentSize.h);
-	}
-}
-
-void ActionUI::RecalcMaxTime()
-{
-	if (_actions.empty())
-	{
-		_maxTime = 0.0f;
-		_currentTime = 0.0f;
-		_isPlaying = false;
+		_sprite.resetToBaseState();
 		return;
 	}
 
-	float maxT = 0.0f;
-	for (const auto& act : _actions)
+	item->state.baseX = _sprite.baseX;
+	item->state.baseY = _sprite.baseY;
+	item->state.baseScaleX = _sprite.baseScaleX;
+	item->state.baseScaleY = _sprite.baseScaleY;
+	item->state.baseRotation = _sprite.baseRotation;
+	item->state.baseOpacity = _sprite.baseOpacity;
+	item->state.baseAnchorX = _sprite.baseAnchorX;
+	item->state.baseAnchorY = _sprite.baseAnchorY;
+	item->state.texture = item->texture;
+
+	const std::string plistKey = item->path;
+	const size_t totalFrames = !plistKey.empty() ? _frameCache.frameCount(plistKey) : 0;
+
+	if (item->manualPreviewFrame && totalFrames > 0)
 	{
-		const float endT = std::max(0.0f, act.startTime) + std::max(0.0f, act.duration);
-		if (endT > maxT) maxT = endT;
+		_sprite = item->state;
+		_sprite.resetToBaseState();
+		item->previewFrameIndex = std::max(0, std::min(item->previewFrameIndex, static_cast<int>(totalFrames) - 1));
+		if (const act2d::SpriteFrame* sf = _frameCache.getFrameAt(plistKey, static_cast<size_t>(item->previewFrameIndex)))
+		{
+			if (sf->texture) _sprite.texture = sf->texture;
+			_sprite.uvRect = sf->rect;
+			_sprite.contentSize = (sf->sourceSize.w > 0.0f && sf->sourceSize.h > 0.0f)
+				? sf->sourceSize
+				: Size(sf->rect.w, sf->rect.h);
+			_sprite.renderOffsetX = sf->offset.x;
+			_sprite.renderOffsetY = sf->offset.y;
+		}
+		item->state = _sprite;
+		return;
 	}
-	_maxTime = maxT;
-	if (_currentTime > _maxTime)
+
+	EvaluateActionSteps(
+		item->currentTick,
+		item->state,
+		item->steps,
+		&_frameCache,
+		plistKey,
+		_sprite);
+
+	item->state = _sprite;
+}
+
+void ActionUI::RecalcMaxTick()
+{
+	LoadedSpriteItem* item = GetActiveSpriteItem();
+	if (!item) return;
+
+	if (item->steps.empty())
 	{
-		_currentTime = _maxTime;
+		item->maxTick = 0;
+		item->currentTick = 0;
+		item->isPlaying = false;
+		item->tickAccum = 0.0f;
+		return;
+	}
+
+	int sumTick = 0;
+	for (const auto& step : item->steps)
+	{
+		// 每个动作条目至少占 1 个刻度
+		const int safeTick = std::max(1, std::min(step.tick, 99999));
+		if (sumTick > 99999 - safeTick)
+		{
+			sumTick = 99999;
+			break;
+		}
+		sumTick += safeTick;
+	}
+
+	item->maxTick = sumTick;
+	if (item->currentTick > item->maxTick)
+	{
+		item->currentTick = item->maxTick;
 	}
 }
+
 
 void ActionUI::drawUI()
 {
@@ -877,10 +823,10 @@ void ActionUI::drawUI()
 	const float minSideW = 100.0f;
 	const float minCenterW = 80.0f;
 
-	float maxSideSum = std::max(minSideW * 2.0f, totalW - minCenterW - splitterSize * 2.0f);
+	const float maxSideSum = std::max(minSideW * 2.0f, totalW - minCenterW - splitterSize * 2.0f);
 	if (_leftPanelW + _rightPanelW > maxSideSum)
 	{
-		float scale = maxSideSum / (_leftPanelW + _rightPanelW);
+		const float scale = maxSideSum / (_leftPanelW + _rightPanelW);
 		_leftPanelW = std::max(minSideW, _leftPanelW * scale);
 		_rightPanelW = std::max(minSideW, _rightPanelW * scale);
 	}
@@ -901,13 +847,12 @@ void ActionUI::drawUI()
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.4f, 0.4f, 0.4f, 1.0f));
 	ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
 	{
-		ImVec2 spPos = ImGui::GetCursorScreenPos();
+		const ImVec2 spPos = ImGui::GetCursorScreenPos();
 		ImGui::Button("##vsplitter_left", ImVec2(splitterSize, topAreaH));
 		ImGui::GetWindowDrawList()->AddLine(
 			ImVec2(spPos.x + splitterSize * 0.5f, spPos.y + 16.0f),
 			ImVec2(spPos.x + splitterSize * 0.5f, spPos.y + topAreaH - 16.0f),
-			IM_COL32(120, 120, 130, 220), 2.0f
-		);
+			IM_COL32(120, 120, 130, 220), 2.0f);
 	}
 	ImGui::PopStyleColor(3);
 	if (ImGui::IsItemActive())
@@ -931,13 +876,12 @@ void ActionUI::drawUI()
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.4f, 0.4f, 0.4f, 1.0f));
 	ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
 	{
-		ImVec2 spPos = ImGui::GetCursorScreenPos();
+		const ImVec2 spPos = ImGui::GetCursorScreenPos();
 		ImGui::Button("##vsplitter_right", ImVec2(splitterSize, topAreaH));
 		ImGui::GetWindowDrawList()->AddLine(
 			ImVec2(spPos.x + splitterSize * 0.5f, spPos.y + 16.0f),
 			ImVec2(spPos.x + splitterSize * 0.5f, spPos.y + topAreaH - 16.0f),
-			IM_COL32(120, 120, 130, 220), 2.0f
-		);
+			IM_COL32(120, 120, 130, 220), 2.0f);
 	}
 	ImGui::PopStyleColor(3);
 	if (ImGui::IsItemActive())
@@ -961,13 +905,12 @@ void ActionUI::drawUI()
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.4f, 0.4f, 0.4f, 1.0f));
 	ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
 	{
-		ImVec2 spPos = ImGui::GetCursorScreenPos();
+		const ImVec2 spPos = ImGui::GetCursorScreenPos();
 		ImGui::Button("##hsplitter_timeline", ImVec2(totalW, splitterSize));
 		ImGui::GetWindowDrawList()->AddLine(
 			ImVec2(spPos.x + 16.0f, spPos.y + splitterSize * 0.5f),
 			ImVec2(spPos.x + totalW - 16.0f, spPos.y + splitterSize * 0.5f),
-			IM_COL32(120, 120, 130, 220), 2.0f
-		);
+			IM_COL32(120, 120, 130, 220), 2.0f);
 	}
 	ImGui::PopStyleColor(3);
 	if (ImGui::IsItemActive())
@@ -1057,8 +1000,8 @@ void ActionUI::DrawLeftPanel()
 		const auto& sp = _loadedSprites[i];
 		const size_t spFrames = _frameCache.frameCount(sp.path);
 		ImGui::PushID(i);
-		bool selected = (i == _activeSpriteIndex);
-		std::string title = selected ? ("[Active] " + sp.name) : sp.name;
+		const bool selected = (i == _activeSpriteIndex);
+		const std::string title = selected ? ("[Active] " + sp.name) : sp.name;
 
 		if (ImGui::Selectable(title.c_str(), selected, 0, ImVec2(ImGui::GetContentRegionAvail().x - 46.0f, 0.0f)))
 		{
@@ -1072,9 +1015,10 @@ void ActionUI::DrawLeftPanel()
 			break;
 		}
 
+		ImGui::TextDisabled("Steps: %zu | Tick: %d/%d", sp.steps.size(), sp.currentTick, sp.maxTick);
 		if (spFrames > 0)
 		{
-			ImGui::TextDisabled("Frames: %zu", spFrames);
+			ImGui::TextDisabled("Plist Frames: %zu", spFrames);
 		}
 		ImGui::TextWrapped("Path: %s", sp.path.c_str());
 		ImGui::Separator();
@@ -1100,8 +1044,8 @@ void ActionUI::DrawCenterCanvas()
 	}
 	ImGui::Separator();
 
-	ImVec2 canvasPos = ImGui::GetCursorScreenPos();
-	ImVec2 canvasSize = ImGui::GetContentRegionAvail();
+	const ImVec2 canvasPos = ImGui::GetCursorScreenPos();
+	const ImVec2 canvasSize = ImGui::GetContentRegionAvail();
 	if (canvasSize.x <= 1.0f || canvasSize.y <= 1.0f) return;
 
 	ImGui::InvisibleButton("##action_canvas", canvasSize);
@@ -1110,8 +1054,7 @@ void ActionUI::DrawCenterCanvas()
 	drawList->AddRectFilled(
 		canvasPos,
 		ImVec2(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y),
-		IM_COL32(28, 30, 36, 255)
-	);
+		IM_COL32(28, 30, 36, 255));
 
 	const bool is2dx = (_coordMode == CoordMode::Cocos2dx);
 	const float pad = 16.0f;
@@ -1127,30 +1070,28 @@ void ActionUI::DrawCenterCanvas()
 	drawList->AddLine(
 		ImVec2(canvasPos.x, lineY),
 		ImVec2(canvasPos.x + canvasSize.x, lineY),
-		IM_COL32(255, 255, 255, 95), 1.5f
-	);
+		IM_COL32(255, 255, 255, 95), 1.5f);
 	drawList->AddLine(
 		ImVec2(lineX, canvasPos.y),
 		ImVec2(lineX, canvasPos.y + canvasSize.y),
-		IM_COL32(255, 255, 255, 95), 1.5f
-	);
+		IM_COL32(255, 255, 255, 95), 1.5f);
 
 	if (ImGui::IsItemHovered())
 	{
 		if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle) || ImGui::IsMouseDragging(ImGuiMouseButton_Right))
 		{
-			ImVec2 delta = ImGui::GetIO().MouseDelta;
+			const ImVec2 delta = ImGui::GetIO().MouseDelta;
 			_viewOffsetX += delta.x;
 			_viewOffsetY += delta.y;
 		}
-		float wheel = ImGui::GetIO().MouseWheel;
+		const float wheel = ImGui::GetIO().MouseWheel;
 		if (wheel != 0.0f)
 		{
-			float oldScale = _viewScale;
+			const float oldScale = _viewScale;
 			_viewScale = std::max(0.1f, std::min(_viewScale * (wheel > 0.0f ? 1.1f : 0.9f), 16.0f));
-			ImVec2 mousePos = ImGui::GetIO().MousePos;
-			float mx = mousePos.x - baseOriginX;
-			float my = mousePos.y - baseOriginY;
+			const ImVec2 mousePos = ImGui::GetIO().MousePos;
+			const float mx = mousePos.x - baseOriginX;
+			const float my = mousePos.y - baseOriginY;
 			_viewOffsetX = mousePos.x - baseOriginX - mx * (_viewScale / oldScale);
 			_viewOffsetY = mousePos.y - baseOriginY - my * (_viewScale / oldScale);
 		}
@@ -1170,6 +1111,7 @@ void ActionUI::DrawCenterCanvas()
 	const float anchorScreenX = originX + _sprite.x * _viewScale;
 	const float anchorScreenY = originY + _sprite.y * ySign * _viewScale;
 
+	// renderOffsetX / renderOffsetY 仅参与渲染偏移补偿
 	const float offX = _sprite.renderOffsetX * _viewScale;
 	const float offY = _sprite.renderOffsetY * ySign * _viewScale;
 
@@ -1178,7 +1120,7 @@ void ActionUI::DrawCenterCanvas()
 	const float yTop = (is2dx ? (-(1.0f - anchorY) * h) : (-anchorY * h)) + offY;
 	const float yBot = (is2dx ? (anchorY * h) : ((1.0f - anchorY) * h)) + offY;
 
-	ImVec2 localCorners[4] = {
+	const ImVec2 localCorners[4] = {
 		ImVec2(xLeft,  yTop),
 		ImVec2(xRight, yTop),
 		ImVec2(xRight, yBot),
@@ -1190,8 +1132,7 @@ void ActionUI::DrawCenterCanvas()
 	{
 		p[i] = ImVec2(
 			localCorners[i].x * cosR - localCorners[i].y * sinR + anchorScreenX,
-			localCorners[i].x * sinR + localCorners[i].y * cosR + anchorScreenY
-		);
+			localCorners[i].x * sinR + localCorners[i].y * cosR + anchorScreenY);
 	}
 
 	Texture2D* renderTex = _sprite.texture ? _sprite.texture : _texture;
@@ -1211,8 +1152,7 @@ void ActionUI::DrawCenterCanvas()
 			(ImTextureID)(intptr_t)renderTex->getTexture(),
 			p[0], p[1], p[2], p[3],
 			ImVec2(u0, v0), ImVec2(u1, v0), ImVec2(u1, v1), ImVec2(u0, v1),
-			IM_COL32(255, 255, 255, _sprite.opacity)
-		);
+			IM_COL32(255, 255, 255, _sprite.opacity));
 	}
 	else
 	{
@@ -1231,24 +1171,19 @@ void ActionUI::DrawCenterCanvas()
 	{
 		if (isAnchorHovered)
 		{
-			ImVec2 delta = ImGui::GetIO().MouseDelta;
+			const ImVec2 delta = ImGui::GetIO().MouseDelta;
 			const float localDeltaX = delta.x * cosR + delta.y * sinR;
 			const float localDeltaY = (-delta.x * sinR + delta.y * cosR) * ySign;
 
-			_sprite.anchorX += localDeltaX / w;
-			_sprite.anchorY += localDeltaY / h;
-
-			_sprite.anchorX = std::max(0.0f, std::min(_sprite.anchorX, 1.0f));
-			_sprite.anchorY = std::max(0.0f, std::min(_sprite.anchorY, 1.0f));
-
+			_sprite.anchorX = std::max(0.0f, std::min(_sprite.anchorX + localDeltaX / w, 1.0f));
+			_sprite.anchorY = std::max(0.0f, std::min(_sprite.anchorY + localDeltaY / h, 1.0f));
 			_sprite.baseAnchorX = _sprite.anchorX;
 			_sprite.baseAnchorY = _sprite.anchorY;
-
 			UpdateSpriteState();
 		}
 		else if (ImGui::IsMouseDragging(ImGuiMouseButton_Left))
 		{
-			ImVec2 dragDelta = ImGui::GetIO().MouseDelta;
+			const ImVec2 dragDelta = ImGui::GetIO().MouseDelta;
 			_sprite.x += dragDelta.x / _viewScale;
 			_sprite.y += (dragDelta.y * ySign) / _viewScale;
 			_sprite.baseX = _sprite.x;
@@ -1262,234 +1197,147 @@ void ActionUI::DrawRightPanel()
 {
 	ImGui::BeginChild("##right_panel", ImVec2(0, 0), true);
 
+	LoadedSpriteItem* item = GetActiveSpriteItem();
+	if (!item)
+	{
+		ImGui::TextDisabled("No Sprite Selected");
+		ImGui::EndChild();
+		return;
+	}
+
 	bool stateDirty = false;
 
 	ImGui::SeparatorText("Base State (Init)");
-	stateDirty |= ImGui::DragFloat("X", &_sprite.baseX, 1.0f);
-	stateDirty |= ImGui::DragFloat("Y", &_sprite.baseY, 1.0f);
-	stateDirty |= ImGui::DragFloat("Anchor X", &_sprite.baseAnchorX, 0.01f, 0.0f, 1.0f);
-	stateDirty |= ImGui::DragFloat("Anchor Y", &_sprite.baseAnchorY, 0.01f, 0.0f, 1.0f);
-	stateDirty |= ImGui::DragFloat("Scale X", &_sprite.baseScaleX, 0.05f, 0.1f, 10.0f);
-	stateDirty |= ImGui::DragFloat("Scale Y", &_sprite.baseScaleY, 0.05f, 0.1f, 10.0f);
-	stateDirty |= ImGui::DragFloat("Rotation", &_sprite.baseRotation, 1.0f, -360.0f, 360.0f);
+	stateDirty |= ImGui::DragFloat("Base X", &_sprite.baseX, 1.0f);
+	stateDirty |= ImGui::DragFloat("Base Y", &_sprite.baseY, 1.0f);
+	stateDirty |= ImGui::DragFloat("Base ScaleX", &_sprite.baseScaleX, 0.05f, 0.1f, 10.0f);
+	stateDirty |= ImGui::DragFloat("Base ScaleY", &_sprite.baseScaleY, 0.05f, 0.1f, 10.0f);
+	stateDirty |= ImGui::DragFloat("Base Rot", &_sprite.baseRotation, 1.0f, -360.0f, 360.0f);
 
-	int op = _sprite.baseOpacity;
-	if (ImGui::SliderInt("Base Opacity", &op, 0, 255))
+	int baseOp = static_cast<int>(_sprite.baseOpacity);
+	if (ImGui::SliderInt("Base Opacity", &baseOp, 0, 255))
 	{
-		_sprite.baseOpacity = static_cast<uint8_t>(op);
+		_sprite.baseOpacity = static_cast<uint8_t>(baseOp);
 		stateDirty = true;
 	}
 
 	ImGui::SeparatorText("Live State (Read-Only)");
-	ImGui::Text("Live Pos: X=%.1f, Y=%.1f", _sprite.x, _sprite.y);
-	ImGui::Text("Live Scale: X=%.2f, Y=%.2f", _sprite.scaleX, _sprite.scaleY);
-	ImGui::Text("Live Rot: %.1f", _sprite.rotation);
-	ImGui::Text("Live Opacity: %d", static_cast<int>(_sprite.opacity));
+	ImGui::Text("Pos: X=%.1f, Y=%.1f", _sprite.x, _sprite.y);
+	ImGui::Text("Scale: X=%.2f, Y=%.2f", _sprite.scaleX, _sprite.scaleY);
+	ImGui::Text("Rot: %.1f | Opacity: %d", _sprite.rotation, static_cast<int>(_sprite.opacity));
 
-	const std::string plistKey = GetActivePlistKey();
-	const size_t frameCount = !plistKey.empty() ? _frameCache.frameCount(plistKey) : 0;
+	const size_t frameCount = !item->path.empty() ? _frameCache.frameCount(item->path) : 0;
 	if (frameCount > 0)
 	{
-		ImGui::SeparatorText("Plist Frames");
-		ImGui::Text("Loaded Frames: %zu", frameCount);
-		_previewFrameIndex = std::max(0, std::min(_previewFrameIndex, static_cast<int>(frameCount) - 1));
-		if (ImGui::SliderInt("Preview Frame", &_previewFrameIndex, 0, static_cast<int>(frameCount) - 1))
+		ImGui::SeparatorText("Plist Preview");
+		item->previewFrameIndex = std::max(0, std::min(item->previewFrameIndex, static_cast<int>(frameCount) - 1));
+		if (ImGui::SliderInt("Preview Frame", &item->previewFrameIndex, 0, static_cast<int>(frameCount) - 1))
 		{
-			_manualPreviewFrame = true;
+			item->manualPreviewFrame = true;
 			stateDirty = true;
 		}
-
-		const act2d::SpriteFrame* curFrame = _frameCache.getFrameAt(plistKey, static_cast<size_t>(_previewFrameIndex));
-		if (curFrame)
+		if (const act2d::SpriteFrame* pf = _frameCache.getFrameAt(item->path, static_cast<size_t>(item->previewFrameIndex)))
 		{
-			ImGui::TextUnformatted(curFrame->name.c_str());
+			ImGui::Text("Frame Name: %s", pf->name.c_str());
 		}
 	}
 
-	ImGui::SeparatorText("Actions");
+	ImGui::SeparatorText("Steps (action_001 ~ n)");
 	const float availW = ImGui::GetContentRegionAvail().x;
 	const ImVec2 halfBtnSize(std::max(60.0f, (availW - ImGui::GetStyle().ItemSpacing.x) * 0.5f), 0.0f);
 	const ImVec2 fullBtnSize(availW, 0.0f);
 
-	struct ActionTypeOption
+	if (ImGui::Button("Add Step", halfBtnSize))
 	{
-		const char* label;
-		ActionType type;
-	};
-	static const ActionTypeOption kActionOptions[] = {
-		{ "MoveTo",   MoveTo   },
-		{ "MoveBy",   MoveBy   },
-		{ "ScaleTo",  ScaleTo  },
-		{ "ScaleBy",  ScaleBy  },
-		{ "FadeTo",   FadeTo   },
-		{ "FadeIn",   FadeIn   },
-		{ "FadeOut",  FadeOut  },
-		{ "RotateTo", RotateTo },
-		{ "RotateBy", RotateBy },
-		{ "Animate",  Animate  }
-	};
-	constexpr int kOptionCount = static_cast<int>(sizeof(kActionOptions) / sizeof(kActionOptions[0]));
-
-	if (ImGui::Button("Add Action", halfBtnSize))
-	{
-		ActionNode node{};
-		node.type = (_selectedActionIndex >= 0 && _selectedActionIndex < static_cast<int>(_actions.size()))
-			? _actions[_selectedActionIndex].type
-			: MoveTo;
-		node.startTime = _currentTime;
-		node.duration = 1.0f;
-
-		switch (node.type)
-		{
-		case MoveTo: case MoveBy:
-			node.targetX = _sprite.x; node.targetY = _sprite.y; break;
-		case ScaleTo:
-			node.targetScaleX = _sprite.scaleX; node.targetScaleY = _sprite.scaleY; break;
-		case FadeTo:
-			node.targetOpacity = _sprite.opacity; break;
-		case RotateTo:
-			node.targetRotation = _sprite.rotation; break;
-		case Animate:
-			if (!plistKey.empty())
-			{
-				const std::vector<act2d::SpriteFrame> frames = _frameCache.collectPlistFrames(plistKey);
-				for (const auto& sf : frames)
-				{
-					ActionNode::FrameData fd;
-					fd.u0 = sf.rect.x;
-					fd.v0 = sf.rect.y;
-					fd.u1 = sf.rect.x + sf.rect.w;
-					fd.v1 = sf.rect.y + sf.rect.h;
-					fd.offsetX = sf.offset.x;
-					fd.offsetY = sf.offset.y;
-					fd.sourceW = (sf.sourceSize.w > 0.0f) ? sf.sourceSize.w : sf.rect.w;
-					fd.sourceH = (sf.sourceSize.h > 0.0f) ? sf.sourceSize.h : sf.rect.h;
-					node.frames.push_back(fd);
-				}
-			}
-			break;
-		default:
-			break;
-		}
-
-		_actions.push_back(node);
-		_selectedActionIndex = static_cast<int>(_actions.size()) - 1;
-		RecalcMaxTime();
+		const int defaultFrame = (frameCount > 0)
+			? std::max(0, std::min(item->previewFrameIndex, static_cast<int>(frameCount) - 1))
+			: -1;
+		AppendStepForItem(*item, item->currentTick, defaultFrame);
+		RecalcMaxTick();
 		stateDirty = true;
 	}
 	ImGui::SameLine();
-	if (ImGui::Button("Remove", halfBtnSize))
+	if (ImGui::Button("Remove Step", halfBtnSize))
 	{
-		if (_selectedActionIndex >= 0 && _selectedActionIndex < static_cast<int>(_actions.size()))
+		if (item->selectedStepIndex >= 0 && item->selectedStepIndex < static_cast<int>(item->steps.size()))
 		{
-			_actions.erase(_actions.begin() + _selectedActionIndex);
-			if (_actions.empty()) _selectedActionIndex = -1;
-			else if (_selectedActionIndex >= static_cast<int>(_actions.size())) _selectedActionIndex = static_cast<int>(_actions.size()) - 1;
-			RecalcMaxTime();
+			item->steps.erase(item->steps.begin() + item->selectedStepIndex);
+			RebuildStepNames(*item);
+			if (item->steps.empty())
+			{
+				item->selectedStepIndex = -1;
+			}
+			else if (item->selectedStepIndex >= static_cast<int>(item->steps.size()))
+			{
+				item->selectedStepIndex = static_cast<int>(item->steps.size()) - 1;
+			}
+			RecalcMaxTick();
 			stateDirty = true;
 		}
 	}
 
-	ImGui::BeginChild("##action_list", ImVec2(0, 130.0f), true);
-	for (int i = 0; i < static_cast<int>(_actions.size()); ++i)
+	ImGui::BeginChild("##step_list", ImVec2(0, 130.0f), true);
+	for (size_t i = 0; i < item->steps.size(); ++i)
 	{
-		const auto& a = _actions[i];
-		const int typeIdx = std::max(0, std::min(static_cast<int>(a.type), IM_ARRAYSIZE(kActionOptions) - 1));
+		const ActionStep& s = item->steps[i];
 		char label[128];
-		std::snprintf(label, sizeof(label), "[%d] %s (%.2fs ~ %.2fs)", i, kActionOptions[typeIdx].label, a.startTime, a.startTime + a.duration);
-		if (ImGui::Selectable(label, _selectedActionIndex == i)) _selectedActionIndex = i;
+		std::snprintf(label, sizeof(label), "%s [Tick %d]", s.name.c_str(), s.tick);
+		if (ImGui::Selectable(label, item->selectedStepIndex == static_cast<int>(i)))
+		{
+			item->selectedStepIndex = static_cast<int>(i);
+			item->manualPreviewFrame = false;
+			item->currentTick = s.tick;
+			stateDirty = true;
+		}
 	}
 	ImGui::EndChild();
 
-	if (_selectedActionIndex >= 0 && _selectedActionIndex < static_cast<int>(_actions.size()))
+	if (item->selectedStepIndex >= 0 && item->selectedStepIndex < static_cast<int>(item->steps.size()))
 	{
-		ActionNode& act = _actions[_selectedActionIndex];
-		ImGui::SeparatorText("Selected Action");
+		ActionStep& step = item->steps[item->selectedStepIndex];
+		ImGui::SeparatorText("Selected Step");
+		ImGui::Text("Name: %s", step.name.c_str());
+		ImGui::Text("Texture: %s", item->name.c_str());
 
-		int comboIdx = 0;
-		for (int i = 0; i < kOptionCount; ++i)
+		// 不要让它随着 maxTick 无限翻倍，强制限制在 99999
+		const int dynTickMax = std::min(99999, std::max(10, std::max(item->maxTick * 2, step.tick * 2)));
+		if (ImGui::SliderInt("Tick", &step.tick, 0, dynTickMax))
 		{
-			if (kActionOptions[i].type == act.type)
-			{
-				comboIdx = i;
-				break;
-			}
+			// ★ 修复 3：强制限制 Step 的 Tick 值
+			step.tick = std::max(0, std::min(step.tick, 99999));
+			RecalcMaxTick();
+			stateDirty = true;
 		}
-		if (ImGui::BeginCombo("Action Type", kActionOptions[comboIdx].label))
+
+
+
+		stateDirty |= ImGui::DragFloat("X", &step.x, 1.0f);
+		stateDirty |= ImGui::DragFloat("Y", &step.y, 1.0f);
+		stateDirty |= ImGui::DragFloat("Scale X", &step.scaleX, 0.05f, 0.05f, 10.0f);
+		stateDirty |= ImGui::DragFloat("Scale Y", &step.scaleY, 0.05f, 0.05f, 10.0f);
+		stateDirty |= ImGui::DragFloat("Rotation", &step.rotation, 1.0f, -360.0f, 360.0f);
+
+		int op = static_cast<int>(step.opacity);
+		if (ImGui::SliderInt("Opacity", &op, 0, 255))
 		{
-			for (int i = 0; i < kOptionCount; ++i)
+			step.opacity = static_cast<uint8_t>(op);
+			stateDirty = true;
+		}
+
+		if (frameCount > 0)
+		{
+			int fIdx = std::max(0, std::min(step.frameIndex, static_cast<int>(frameCount) - 1));
+			if (ImGui::SliderInt("Frame Index", &fIdx, 0, static_cast<int>(frameCount) - 1))
 			{
-				bool selected = (i == comboIdx);
-				if (ImGui::Selectable(kActionOptions[i].label, selected))
+				step.frameIndex = fIdx;
+				if (const act2d::SpriteFrame* sf = _frameCache.getFrameAt(item->path, static_cast<size_t>(fIdx)))
 				{
-					act.type = kActionOptions[i].type;
-					stateDirty = true;
+					step.frameName = sf->name;
 				}
-				if (selected) ImGui::SetItemDefaultFocus();
-			}
-			ImGui::EndCombo();
-		}
-
-		bool timeDirty = false;
-		timeDirty |= ImGui::DragFloat("Start Time", &act.startTime, 0.05f, 0.0f, 3600.0f, "%.2fs");
-		timeDirty |= ImGui::DragFloat("Duration", &act.duration, 0.05f, 0.01f, 3600.0f, "%.2fs");
-
-		switch (act.type)
-		{
-		case MoveTo: case MoveBy:
-			stateDirty |= ImGui::DragFloat("Target X", &act.targetX, 1.0f);
-			stateDirty |= ImGui::DragFloat("Target Y", &act.targetY, 1.0f);
-			break;
-		case ScaleTo:
-		case ScaleBy:
-			stateDirty |= ImGui::DragFloat("Target ScaleX", &act.targetScaleX, 0.02f, 0.05f, 10.0f);
-			stateDirty |= ImGui::DragFloat("Target ScaleY", &act.targetScaleY, 0.02f, 0.05f, 10.0f);
-			break;
-		case FadeTo:
-		{
-			int tOp = static_cast<int>(act.targetOpacity);
-			if (ImGui::SliderInt("Target Opacity", &tOp, 0, 255))
-			{
-				act.targetOpacity = static_cast<uint8_t>(std::max(0, std::min(255, tOp)));
 				stateDirty = true;
 			}
-			break;
+			ImGui::Text("Cut Frame: %s", step.frameName.empty() ? "(None)" : step.frameName.c_str());
 		}
-		case RotateTo:
-		case RotateBy:
-			stateDirty |= ImGui::DragFloat("Target Angle", &act.targetRotation, 1.0f, -360.0f, 360.0f);
-			break;
-		case Animate:
-			ImGui::Text("Frames in Action: %d", static_cast<int>(act.frames.size()));
-			if (ImGui::Button("Apply Plist Frames", fullBtnSize) && !plistKey.empty())
-			{
-				const std::vector<act2d::SpriteFrame> frames = _frameCache.collectPlistFrames(plistKey);
-				if (!frames.empty())
-				{
-					act.frames.clear();
-					for (const auto& sf : frames)
-					{
-						ActionNode::FrameData fd;
-						fd.u0 = sf.rect.x;
-						fd.v0 = sf.rect.y;
-						fd.u1 = sf.rect.x + sf.rect.w;
-						fd.v1 = sf.rect.y + sf.rect.h;
-						fd.offsetX = sf.offset.x;
-						fd.offsetY = sf.offset.y;
-						fd.sourceW = (sf.sourceSize.w > 0.0f) ? sf.sourceSize.w : sf.rect.w;
-						fd.sourceH = (sf.sourceSize.h > 0.0f) ? sf.sourceSize.h : sf.rect.h;
-						act.frames.push_back(fd);
-					}
-					timeDirty = true;
-					stateDirty = true;
-				}
-			}
-			break;
-		default:
-			break;
-		}
-
-		if (timeDirty) RecalcMaxTime();
 	}
 
 	ImGui::Separator();
@@ -1498,50 +1346,56 @@ void ActionUI::DrawRightPanel()
 		SaveToJson("action_export.json");
 	}
 
-	if (stateDirty) UpdateSpriteState();
-	ImGui::EndChild();
-}
-
-void ActionUI::DrawBottomTimeline()
-{
-	if (ImGui::Button(_isPlaying ? "Pause" : "Play", ImVec2(80.0f, 32.0f)))
+	if (stateDirty)
 	{
-		if (!_isPlaying)
-		{
-			if (_currentTime >= _maxTime)
-			{
-				_currentTime = 0.0f;
-				UpdateSpriteState();
-			}
-			_isPlaying = true;
-			_manualPreviewFrame = false;
-		}
-		else
-		{
-			_isPlaying = false;
-		}
-	}
-
-	ImGui::SameLine();
-	ImGui::SetNextItemWidth(120.0f);
-	ImGui::DragFloat("Speed", &_playSpeed, 0.1f, 0.1f, 5.0f, "%.2fx");
-
-	ImGui::SameLine();
-	char totalBuf[32];
-	std::snprintf(totalBuf, sizeof(totalBuf), "%.2f s", _maxTime);
-	const ImVec2 totalTextSize = ImGui::CalcTextSize(totalBuf);
-	const float spacing = ImGui::GetStyle().ItemSpacing.x;
-	const float rightReserve = std::max(64.0f, totalTextSize.x + 8.0f);
-	const float sliderW = std::max(60.0f, ImGui::GetContentRegionAvail().x - rightReserve - spacing);
-
-	ImGui::SetNextItemWidth(sliderW);
-	if (ImGui::SliderFloat("##time", &_currentTime, 0.0f, _maxTime, "Time: %.2f s"))
-	{
-		_manualPreviewFrame = false;
 		UpdateSpriteState();
 	}
+	ImGui::EndChild();
+}
+void ActionUI::DrawBottomTimeline()
+{
+	LoadedSpriteItem* item = GetActiveSpriteItem();
+	const bool hasTicks = (item && item->maxTick > 0);
 
+	// 1. Play / Pause 按钮
+	ImGui::BeginDisabled(!hasTicks);
+	if (ImGui::Button(item && item->isPlaying ? "Pause" : "Play", ImVec2(60.0f, 30.0f)))
+	{
+		if (item)
+		{
+			item->isPlaying = !item->isPlaying;
+			item->manualPreviewFrame = false;
+		}
+	}
+	ImGui::EndDisabled();
+
+	// 2. Speed 输入框（缩短宽度）
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(80.0f);
+	ImGui::DragFloat("Speed", &_playSpeed, 0.1f, 0.1f, 5.0f, "%.2fx");
+
+	// 3. Max 信息紧跟在 Speed 后面（也可以放到最右边，这里顺着排）
 	ImGui::SameLine();
 	ImGui::AlignTextToFramePadding();
-	ImGui::TextUnformatted(totalBuf);
+	ImGui::Text("Max: %d", item ? item->maxTick : 0);
+
+	// 4. Tick 滑动条（占据剩余的整行空间）
+	ImGui::SameLine();
+	int maxT = item ? item->maxTick : 0;
+	int curT = item ? item->currentTick : 0;
+	curT = std::max(0, std::min(curT, maxT));
+
+	// 让滑动条自动填满剩余的所有宽度
+	ImGui::SetNextItemWidth(-1.0f);
+	ImGui::BeginDisabled(!item);
+	if (ImGui::SliderInt("##tick_slider", &curT, 0, std::max(0, maxT), "Tick: %d"))
+	{
+		if (item)
+		{
+			item->currentTick = curT;
+			item->manualPreviewFrame = false;
+			UpdateSpriteState();
+		}
+	}
+	ImGui::EndDisabled();
 }

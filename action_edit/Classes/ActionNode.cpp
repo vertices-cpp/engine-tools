@@ -12,6 +12,10 @@ void EvaluateActionSteps(
 	outSprite = baseSprite;
 	outSprite.resetToBaseState();
 
+	// 继承 base 的渲染偏移（除非本步 frame 覆盖），避免 manualPreviewFrame 后 offset 闪烁
+	outSprite.renderOffsetX = baseSprite.renderOffsetX;
+	outSprite.renderOffsetY = baseSprite.renderOffsetY;
+
 	if (steps.empty())
 	{
 		return;

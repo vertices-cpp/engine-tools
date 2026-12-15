@@ -63,6 +63,8 @@ public:
 	void loadJson(const std::string& path);
 	void SaveToJson(const std::string& path);
 
+	void SyncAllSpritesState();
+
 private:
 	LoadedSpriteItem* GetActiveSpriteItem();
 	const LoadedSpriteItem* GetActiveSpriteItem() const;
@@ -73,6 +75,7 @@ private:
 
 	void DrawLeftPanel();
 	void DrawCenterCanvas();
+	void AlignPlistFramesToBase(LoadedSpriteItem& item);
 	void DrawRightPanel();
 	void DrawBottomTimeline();
 
@@ -106,6 +109,17 @@ private:
 	float _viewScale = 1.0f;
 
 	SimpleFileDialog _fileDialog;
+
+	// 相机视口（世界可见区，默认 20,20,400x400）
+	float _camX = 20.0f;
+	float _camY = 20.0f;
+	float _camW = 400.0f;
+	float _camH = 400.0f;
+
+	// 记录上一帧相机位置，用于计算移动增量并同步精灵位置（不改 steps 内容）
+	bool _hasPrevCam = false;
+	float _prevCamX = 20.0f;
+	float _prevCamY = 20.0f;
 };
 
 #endif

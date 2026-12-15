@@ -1,4 +1,5 @@
-﻿#include "ActionUI.h"
+﻿ 
+#include "ActionUI.h"
 #include "imgui.h"
 #include "stb_image.h"
 #include "tinyxml2.h"
@@ -270,7 +271,6 @@ void ActionUI::AppendStepForItem(LoadedSpriteItem& item, int tick, int frameInde
 	ActionStep step;
 	step.tick = std::max(0, tick);
 
-	// 默认以上一个条目的结果为准；若还没有条目，则继承当前精灵/基础状态
 	if (!item.steps.empty())
 	{
 		const ActionStep& prev = item.steps.back();
@@ -372,7 +372,6 @@ void ActionUI::loadPlist(const std::string& path)
 
 	if (!tex) return;
 
-	// plist 读入与时间解绑，仅按帧顺序存入缓存
 	_frameCache.loadPlist(path, tex);
 	if (fallbackSingleFrame && _frameCache.frameCount(path) == 0 && texW > 0 && texH > 0)
 	{
@@ -406,12 +405,24 @@ void ActionUI::loadPlist(const std::string& path)
 	item.state.contentSize = firstSize;
 	item.state.x = firstSize.w * 0.5f;
 	item.state.y = firstSize.h * 0.5f;
+	item.state.scaleX = 1.0f;
+	item.state.scaleY = 1.0f;
+	item.state.rotation = 0.0f;
+	item.state.opacity = 255;
 	item.state.saveBaseState();
 
-	// 检测到 plist 多帧：每帧至少占 1 个刻度（1, 2, ..., frameCount），不从 0 起步也不重叠
 	for (size_t i = 0; i < frameCount; ++i)
 	{
 		AppendStepForItem(item, 1, static_cast<int>(i));
+	}
+	for (auto& st : item.steps)
+	{
+		st.x = item.state.baseX;
+		st.y = item.state.baseY;
+		st.scaleX = item.state.baseScaleX;
+		st.scaleY = item.state.baseScaleY;
+		st.rotation = item.state.baseRotation;
+		st.opacity = item.state.baseOpacity;
 	}
 	item.selectedStepIndex = 0;
 	item.currentTick = 1;
@@ -677,46 +688,113 @@ void ActionUI::SaveToJson(const std::string& path)
 	ofs.flush();
 }
 
+void ActionUI::SyncAllSpritesState()
+{
+	const LoadedSpriteItem* activeItem = GetActiveSpriteItem();
+
+	for (size_t i = 0; i < _loadedSprites.size(); ++i)
+	{
+		LoadedSpriteItem& item = _loadedSprites[i];
+		const bool isActive = (static_cast<int>(i) == _activeSpriteIndex);
+
+		Sprite working = isActive ? _sprite : item.state;
+		working.texture = item.texture;
+
+		const std::string plistKey = item.path;
+		const size_t totalFrames = !plistKey.empty() ? _frameCache.frameCount(plistKey) : 0;
+
+		if (item.manualPreviewFrame && totalFrames > 0)
+		{
+			const int clampedIdx = std::max(0, std::min(item.previewFrameIndex, static_cast<int>(totalFrames) - 1));
+			item.previewFrameIndex = clampedIdx;
+			working.resetToBaseState();
+			if (const act2d::SpriteFrame* sf = _frameCache.getFrameAt(plistKey, static_cast<size_t>(clampedIdx)))
+			{
+				if (sf->texture) working.texture = sf->texture;
+				working.uvRect = sf->rect;
+				working.contentSize = (sf->sourceSize.w > 0.0f && sf->sourceSize.h > 0.0f)
+					? sf->sourceSize
+					: Size(sf->rect.w, sf->rect.h);
+				working.renderOffsetX = sf->offset.x;
+				working.renderOffsetY = sf->offset.y;
+			}
+			item.state = working;
+			if (isActive)
+			{
+				_sprite = working;
+			}
+			continue;
+		}
+
+		EvaluateActionSteps(
+			item.currentTick,
+			working,
+			item.steps,
+			&_frameCache,
+			plistKey,
+			working);
+
+		item.state = working;
+		if (isActive)
+		{
+			_sprite = working;
+		}
+	}
+
+	if (!activeItem)
+	{
+		_sprite.resetToBaseState();
+	}
+}
+
 void ActionUI::update(float dt)
 {
-	LoadedSpriteItem* item = GetActiveSpriteItem();
-	if (!item || !item->isPlaying) return;
+	if (_loadedSprites.empty()) return;
 
-	if (item->maxTick <= 0 || item->maxTick > 99999)
-	{
-		item->currentTick = 0;
-		item->isPlaying = false;
-		item->tickAccum = 0.0f;
-		UpdateSpriteState();
-		return;
-	}
-
+	const float safeDt = std::max(0.0f, dt);
 	const float stepInterval = 1.0f / std::max(1.0f, _ticksPerSecond * std::max(0.1f, _playSpeed));
-	item->tickAccum += std::max(0.0f, dt);
 
-	bool changed = false;
-	while (item->tickAccum >= stepInterval)
+	bool anyPlaying = false;
+	bool anyChanged = false;
+
+	for (LoadedSpriteItem& item : _loadedSprites)
 	{
-		item->tickAccum -= stepInterval;
-		if (item->currentTick < item->maxTick)
+		if (!item.isPlaying) continue;
+
+		if (item.maxTick <= 0 || item.maxTick > 99999)
 		{
-			++item->currentTick;
-			changed = true;
+			item.currentTick = 0;
+			item.isPlaying = false;
+			item.tickAccum = 0.0f;
+			anyChanged = true;
+			continue;
 		}
-		else
+
+		anyPlaying = true;
+		item.tickAccum += safeDt;
+
+		while (item.tickAccum >= stepInterval)
 		{
-			// 只播放一遍：播到末尾后停止，并将进度条（currentTick）移回开始（0）
-			item->currentTick = 0;
-			item->isPlaying = false;
-			item->tickAccum = 0.0f;
-			changed = true;
-			break;
+			item.tickAccum -= stepInterval;
+			if (item.currentTick < item.maxTick)
+			{
+				++item.currentTick;
+				anyChanged = true;
+			}
+			else
+			{
+				item.currentTick = 0;
+				item.isPlaying = false;
+				item.tickAccum = 0.0f;
+				anyChanged = true;
+				break;
+			}
 		}
 	}
 
-	if (changed)
+	if (anyPlaying || anyChanged)
 	{
-		UpdateSpriteState();
+		SyncAllSpritesState();
 	}
 }
 
@@ -739,37 +817,7 @@ void ActionUI::UpdateSpriteState()
 	item->state.baseAnchorY = _sprite.baseAnchorY;
 	item->state.texture = item->texture;
 
-	const std::string plistKey = item->path;
-	const size_t totalFrames = !plistKey.empty() ? _frameCache.frameCount(plistKey) : 0;
-
-	if (item->manualPreviewFrame && totalFrames > 0)
-	{
-		_sprite = item->state;
-		_sprite.resetToBaseState();
-		item->previewFrameIndex = std::max(0, std::min(item->previewFrameIndex, static_cast<int>(totalFrames) - 1));
-		if (const act2d::SpriteFrame* sf = _frameCache.getFrameAt(plistKey, static_cast<size_t>(item->previewFrameIndex)))
-		{
-			if (sf->texture) _sprite.texture = sf->texture;
-			_sprite.uvRect = sf->rect;
-			_sprite.contentSize = (sf->sourceSize.w > 0.0f && sf->sourceSize.h > 0.0f)
-				? sf->sourceSize
-				: Size(sf->rect.w, sf->rect.h);
-			_sprite.renderOffsetX = sf->offset.x;
-			_sprite.renderOffsetY = sf->offset.y;
-		}
-		item->state = _sprite;
-		return;
-	}
-
-	EvaluateActionSteps(
-		item->currentTick,
-		item->state,
-		item->steps,
-		&_frameCache,
-		plistKey,
-		_sprite);
-
-	item->state = _sprite;
+	SyncAllSpritesState();
 }
 
 void ActionUI::RecalcMaxTick()
@@ -789,7 +837,6 @@ void ActionUI::RecalcMaxTick()
 	int sumTick = 0;
 	for (const auto& step : item->steps)
 	{
-		// 每个动作条目至少占 1 个刻度
 		const int safeTick = std::max(1, std::min(step.tick, 99999));
 		if (sumTick > 99999 - safeTick)
 		{
@@ -805,7 +852,6 @@ void ActionUI::RecalcMaxTick()
 		item->currentTick = item->maxTick;
 	}
 }
-
 
 void ActionUI::drawUI()
 {
@@ -1029,19 +1075,27 @@ void ActionUI::DrawLeftPanel()
 
 void ActionUI::DrawCenterCanvas()
 {
-	ImGui::SetNextItemWidth(200.0f);
-	if (ImGui::SliderFloat("Zoom", &_viewScale, 0.1f, 10.0f, "%.2fx"))
-	{
-		_viewOffsetX = 0.0f;
-		_viewOffsetY = 0.0f;
-	}
+	// ---- 相机视口参数（纯显示窗口，不修改 Sprite 底层属性与 steps 内容）----
+	ImGui::SetNextItemWidth(62.0f); ImGui::DragFloat("CamX", &_camX, 1.0f);
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(62.0f); ImGui::DragFloat("CamY", &_camY, 1.0f);
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(62.0f); ImGui::DragFloat("CamW", &_camW, 1.0f, 16.0f, 20000.0f);
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(62.0f); ImGui::DragFloat("CamH", &_camH, 1.0f, 16.0f, 20000.0f);
 	ImGui::SameLine();
 	if (ImGui::Button("Reset"))
 	{
+		_camX = 20.0f;
+		_camY = 20.0f;
+		_camW = 400.0f;
+		_camH = 400.0f;
 		_viewScale = 1.0f;
 		_viewOffsetX = 0.0f;
 		_viewOffsetY = 0.0f;
 	}
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(62.0f); ImGui::DragFloat("View", &_viewScale, 0.05f, 0.1f, 16.0f, "%.2fx");
 	ImGui::Separator();
 
 	const ImVec2 canvasPos = ImGui::GetCursorScreenPos();
@@ -1051,30 +1105,41 @@ void ActionUI::DrawCenterCanvas()
 	ImGui::InvisibleButton("##action_canvas", canvasSize);
 	ImDrawList* drawList = ImGui::GetWindowDrawList();
 
+	drawList->PushClipRect(
+		canvasPos,
+		ImVec2(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y),
+		true);
+
 	drawList->AddRectFilled(
 		canvasPos,
 		ImVec2(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y),
 		IM_COL32(28, 30, 36, 255));
 
 	const bool is2dx = (_coordMode == CoordMode::Cocos2dx);
-	const float pad = 16.0f;
-	const float baseOriginX = canvasPos.x + pad;
-	const float baseOriginY = is2dx ? (canvasPos.y + canvasSize.y - pad) : (canvasPos.y + pad);
-	const float ySign = is2dx ? -1.0f : 1.0f;
+	const float camW = std::max(1.0f, _camW);
+	const float camH = std::max(1.0f, _camH);
+	const float camAspect = camW / camH;
+	const float canvasAspect = canvasSize.x / std::max(1.0f, canvasSize.y);
 
-	const float originX = baseOriginX + _viewOffsetX;
-	const float originY = baseOriginY + _viewOffsetY;
+	float fitW = 0.0f;
+	float fitH = 0.0f;
+	if (camAspect > canvasAspect)
+	{
+		fitW = canvasSize.x * 0.7f;
+		fitH = fitW / camAspect;
+	}
+	else
+	{
+		fitH = canvasSize.y * 0.7f;
+		fitW = fitH * camAspect;
+	}
 
-	const float lineX = std::max(canvasPos.x, std::min(originX, canvasPos.x + canvasSize.x));
-	const float lineY = std::max(canvasPos.y, std::min(originY, canvasPos.y + canvasSize.y));
-	drawList->AddLine(
-		ImVec2(canvasPos.x, lineY),
-		ImVec2(canvasPos.x + canvasSize.x, lineY),
-		IM_COL32(255, 255, 255, 95), 1.5f);
-	drawList->AddLine(
-		ImVec2(lineX, canvasPos.y),
-		ImVec2(lineX, canvasPos.y + canvasSize.y),
-		IM_COL32(255, 255, 255, 95), 1.5f);
+	const float viewS = std::max(0.1f, _viewScale);
+	const float unitScale = std::min((fitW * viewS) / camW, (fitH * viewS) / camH);
+
+	// 视口默认在画布中心（中键/右键平移、滚轮缩放只调整画布观察视图）
+	const float viewCenterX = canvasPos.x + canvasSize.x * 0.5f + _viewOffsetX;
+	const float viewCenterY = canvasPos.y + canvasSize.y * 0.5f + _viewOffsetY;
 
 	if (ImGui::IsItemHovered())
 	{
@@ -1084,113 +1149,255 @@ void ActionUI::DrawCenterCanvas()
 			_viewOffsetX += delta.x;
 			_viewOffsetY += delta.y;
 		}
+
 		const float wheel = ImGui::GetIO().MouseWheel;
 		if (wheel != 0.0f)
 		{
 			const float oldScale = _viewScale;
-			_viewScale = std::max(0.1f, std::min(_viewScale * (wheel > 0.0f ? 1.1f : 0.9f), 16.0f));
-			const ImVec2 mousePos = ImGui::GetIO().MousePos;
-			const float mx = mousePos.x - baseOriginX;
-			const float my = mousePos.y - baseOriginY;
-			_viewOffsetX = mousePos.x - baseOriginX - mx * (_viewScale / oldScale);
-			_viewOffsetY = mousePos.y - baseOriginY - my * (_viewScale / oldScale);
+			const float newScale = std::max(0.1f, std::min(oldScale * (wheel > 0.0f ? 1.1f : 0.9f), 16.0f));
+			const float ratio = newScale / std::max(0.1f, oldScale);
+			const ImVec2 mp = ImGui::GetIO().MousePos;
+			const float relX = mp.x - viewCenterX;
+			const float relY = mp.y - viewCenterY;
+			_viewOffsetX += relX - relX * ratio;
+			_viewOffsetY += relY - relY * ratio;
+			_viewScale = newScale;
 		}
 	}
 
-	const float anchorX = std::max(0.0f, std::min(_sprite.anchorX, 1.0f));
-	const float anchorY = std::max(0.0f, std::min(_sprite.anchorY, 1.0f));
-	const float baseW = (_sprite.contentSize.w > 0.0f) ? _sprite.contentSize.w : 48.0f;
-	const float baseH = (_sprite.contentSize.h > 0.0f) ? _sprite.contentSize.h : 48.0f;
-	const float w = std::max(12.0f, baseW * _sprite.scaleX * _viewScale);
-	const float h = std::max(12.0f, baseH * _sprite.scaleY * _viewScale);
+	// ---- 1. 相机矩形框（默认居中，随 _camX / _camY 在画布中移动）----
+	const float rectW = camW * unitScale;
+	const float rectH = camH * unitScale;
+	const float rectCenterX = viewCenterX + _camX * unitScale;
+	const float rectCenterY = is2dx
+		? (viewCenterY - _camY * unitScale)
+		: (viewCenterY + _camY * unitScale);
 
-	const float rad = _sprite.rotation * (3.14159265358979323846f / 180.0f);
-	const float cosR = std::cos(rad);
-	const float sinR = std::sin(rad);
+	const float rectLeft = rectCenterX - rectW * 0.5f;
+	const float rectTop = rectCenterY - rectH * 0.5f;
+	const float rectRight = rectCenterX + rectW * 0.5f;
+	const float rectBottom = rectCenterY + rectH * 0.5f;
 
-	const float anchorScreenX = originX + _sprite.x * _viewScale;
-	const float anchorScreenY = originY + _sprite.y * ySign * _viewScale;
+	// 相机局部 (0, 0) 对应的屏幕坐标：随相机矩形一起移动
+	const float camOriginScreenX = rectLeft;
+	const float camOriginScreenY = is2dx ? rectBottom : rectTop;
 
-	// renderOffsetX / renderOffsetY 仅参与渲染偏移补偿
-	const float offX = _sprite.renderOffsetX * _viewScale;
-	const float offY = _sprite.renderOffsetY * ySign * _viewScale;
-
-	const float xLeft = -anchorX * w + offX;
-	const float xRight = (1.0f - anchorX) * w + offX;
-	const float yTop = (is2dx ? (-(1.0f - anchorY) * h) : (-anchorY * h)) + offY;
-	const float yBot = (is2dx ? (anchorY * h) : ((1.0f - anchorY) * h)) + offY;
-
-	const ImVec2 localCorners[4] = {
-		ImVec2(xLeft,  yTop),
-		ImVec2(xRight, yTop),
-		ImVec2(xRight, yBot),
-		ImVec2(xLeft,  yBot)
+	auto CamLocalToScreen = [&](float lx, float ly) -> ImVec2 {
+		const float sx = camOriginScreenX + lx * unitScale;
+		const float sy = is2dx
+			? (camOriginScreenY - ly * unitScale)
+			: (camOriginScreenY + ly * unitScale);
+		return ImVec2(sx, sy);
 	};
 
-	ImVec2 p[4];
-	for (int i = 0; i < 4; ++i)
-	{
-		p[i] = ImVec2(
-			localCorners[i].x * cosR - localCorners[i].y * sinR + anchorScreenX,
-			localCorners[i].x * sinR + localCorners[i].y * cosR + anchorScreenY);
-	}
+	auto ScreenToLocalDelta = [&](float sdx, float sdy, float& ldx, float& ldy) {
+		ldx = sdx / std::max(0.0001f, unitScale);
+		ldy = (is2dx ? -sdy : sdy) / std::max(0.0001f, unitScale);
+	};
 
-	Texture2D* renderTex = _sprite.texture ? _sprite.texture : _texture;
-	if (renderTex && renderTex->getTexture())
+	drawList->AddRectFilled(
+		ImVec2(rectLeft, rectTop),
+		ImVec2(rectRight, rectBottom),
+		IM_COL32(20, 22, 28, 255));
+	drawList->AddRect(
+		ImVec2(rectLeft, rectTop),
+		ImVec2(rectRight, rectBottom),
+		IM_COL32(255, 210, 70, 230), 0.0f, 0, 2.0f);
+
+	// ---- 2. 绘制所有精灵并记录屏幕四边形 ----
+	struct SpriteScreenQuad
 	{
-		const float rawTexW = (renderTex->getWidth() > 0) ? static_cast<float>(renderTex->getWidth()) : baseW;
-		const float rawTexH = (renderTex->getHeight() > 0) ? static_cast<float>(renderTex->getHeight()) : baseH;
-		float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
-		if (rawTexW > 0.0f && rawTexH > 0.0f && _sprite.uvRect.w > 0.0f && _sprite.uvRect.h > 0.0f)
+		bool valid = false;
+		ImVec2 p[4];
+	};
+	std::vector<SpriteScreenQuad> spriteQuads(_loadedSprites.size());
+
+	auto BuildAndDrawSprite = [&](int idx, const Sprite& sp, Texture2D* fallbackTex, bool isSelected) {
+		if (!sp.visible) return;
+
+		const float ax = std::max(0.0f, std::min(sp.anchorX, 1.0f));
+		const float ay = std::max(0.0f, std::min(sp.anchorY, 1.0f));
+		const float baseW = (sp.contentSize.w > 0.0f) ? sp.contentSize.w : 48.0f;
+		const float baseH = (sp.contentSize.h > 0.0f) ? sp.contentSize.h : 48.0f;
+
+		const float localW = baseW * sp.scaleX;
+		const float localH = baseH * sp.scaleY;
+
+		const float left = -ax * localW;
+		const float right = (1.0f - ax) * localW;
+		const float top = is2dx ? ((1.0f - ay) * localH) : (-ay * localH);
+		const float bottom = is2dx ? (-ay * localH) : ((1.0f - ay) * localH);
+
+		const float localOffX = sp.renderOffsetX;
+		const float localOffY = is2dx ? sp.renderOffsetY : -sp.renderOffsetY;
+
+		const float rad = sp.rotation * (3.14159265358979323846f / 180.0f);
+		const float cosR = std::cos(rad);
+		const float sinR = std::sin(rad);
+
+		const ImVec2 localCorners[4] = {
+			ImVec2(left + localOffX,  top + localOffY),
+			ImVec2(right + localOffX, top + localOffY),
+			ImVec2(right + localOffX, bottom + localOffY),
+			ImVec2(left + localOffX,  bottom + localOffY)
+		};
+
+		ImVec2 p[4];
+		for (int i = 0; i < 4; ++i)
 		{
-			u0 = std::max(0.0f, std::min(_sprite.uvRect.x / rawTexW, 1.0f));
-			v0 = std::max(0.0f, std::min(_sprite.uvRect.y / rawTexH, 1.0f));
-			u1 = std::max(0.0f, std::min((_sprite.uvRect.x + _sprite.uvRect.w) / rawTexW, 1.0f));
-			v1 = std::max(0.0f, std::min((_sprite.uvRect.y + _sprite.uvRect.h) / rawTexH, 1.0f));
+			const float rx = localCorners[i].x * cosR - localCorners[i].y * sinR;
+			const float ry = localCorners[i].x * sinR + localCorners[i].y * cosR;
+			p[i] = CamLocalToScreen(sp.x + rx, sp.y + ry);
 		}
-		drawList->AddImageQuad(
-			(ImTextureID)(intptr_t)renderTex->getTexture(),
-			p[0], p[1], p[2], p[3],
-			ImVec2(u0, v0), ImVec2(u1, v0), ImVec2(u1, v1), ImVec2(u0, v1),
-			IM_COL32(255, 255, 255, _sprite.opacity));
-	}
-	else
-	{
-		drawList->AddQuadFilled(p[0], p[1], p[2], p[3], IM_COL32(70, 120, 180, 90));
-	}
-	drawList->AddQuad(p[0], p[1], p[2], p[3], IM_COL32(64, 180, 255, 220), 1.5f);
 
-	drawList->AddCircle(ImVec2(anchorScreenX, anchorScreenY), 8.0f, IM_COL32(255, 80, 80, 255), 12, 2.0f);
-	drawList->AddLine(ImVec2(anchorScreenX - 12, anchorScreenY), ImVec2(anchorScreenX + 12, anchorScreenY), IM_COL32(255, 80, 80, 255), 1.0f);
-	drawList->AddLine(ImVec2(anchorScreenX, anchorScreenY - 12), ImVec2(anchorScreenX, anchorScreenY + 12), IM_COL32(255, 80, 80, 255), 1.0f);
-
-	const float distToAnchor = std::hypot(ImGui::GetIO().MousePos.x - anchorScreenX, ImGui::GetIO().MousePos.y - anchorScreenY);
-	const bool isAnchorHovered = (distToAnchor < 15.0f);
-
-	if (ImGui::IsItemActive())
-	{
-		if (isAnchorHovered)
+		if (idx >= 0 && idx < static_cast<int>(spriteQuads.size()))
 		{
-			const ImVec2 delta = ImGui::GetIO().MouseDelta;
-			const float localDeltaX = delta.x * cosR + delta.y * sinR;
-			const float localDeltaY = (-delta.x * sinR + delta.y * cosR) * ySign;
-
-			_sprite.anchorX = std::max(0.0f, std::min(_sprite.anchorX + localDeltaX / w, 1.0f));
-			_sprite.anchorY = std::max(0.0f, std::min(_sprite.anchorY + localDeltaY / h, 1.0f));
-			_sprite.baseAnchorX = _sprite.anchorX;
-			_sprite.baseAnchorY = _sprite.anchorY;
-			UpdateSpriteState();
+			spriteQuads[idx].valid = true;
+			for (int i = 0; i < 4; ++i) spriteQuads[idx].p[i] = p[i];
 		}
-		else if (ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+
+		Texture2D* renderTex = sp.texture ? sp.texture : fallbackTex;
+		if (renderTex && renderTex->getTexture())
 		{
-			const ImVec2 dragDelta = ImGui::GetIO().MouseDelta;
-			_sprite.x += dragDelta.x / _viewScale;
-			_sprite.y += (dragDelta.y * ySign) / _viewScale;
-			_sprite.baseX = _sprite.x;
-			_sprite.baseY = _sprite.y;
-			UpdateSpriteState();
+			const float rawTexW = (renderTex->getWidth() > 0) ? static_cast<float>(renderTex->getWidth()) : baseW;
+			const float rawTexH = (renderTex->getHeight() > 0) ? static_cast<float>(renderTex->getHeight()) : baseH;
+			float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
+			if (rawTexW > 0.0f && rawTexH > 0.0f && sp.uvRect.w > 0.0f && sp.uvRect.h > 0.0f)
+			{
+				u0 = std::max(0.0f, std::min(sp.uvRect.x / rawTexW, 1.0f));
+				v0 = std::max(0.0f, std::min(sp.uvRect.y / rawTexH, 1.0f));
+				u1 = std::max(0.0f, std::min((sp.uvRect.x + sp.uvRect.w) / rawTexW, 1.0f));
+				v1 = std::max(0.0f, std::min((sp.uvRect.y + sp.uvRect.h) / rawTexH, 1.0f));
+			}
+			drawList->AddImageQuad(
+				(ImTextureID)(intptr_t)renderTex->getTexture(),
+				p[0], p[1], p[2], p[3],
+				ImVec2(u0, v0), ImVec2(u1, v0), ImVec2(u1, v1), ImVec2(u0, v1),
+				IM_COL32(255, 255, 255, sp.opacity));
+		}
+		else
+		{
+			drawList->AddQuadFilled(p[0], p[1], p[2], p[3],
+				IM_COL32(70, 120, 180, isSelected ? 110 : 60));
+		}
+
+		drawList->AddQuad(p[0], p[1], p[2], p[3],
+			isSelected ? IM_COL32(64, 180, 255, 240) : IM_COL32(150, 170, 200, 110),
+			isSelected ? 2.0f : 1.0f);
+	};
+
+	for (int i = 0; i < static_cast<int>(_loadedSprites.size()); ++i)
+	{
+		if (i == _activeSpriteIndex)
+			BuildAndDrawSprite(i, _sprite, _loadedSprites[i].texture, true);
+		else
+			BuildAndDrawSprite(i, _loadedSprites[i].state, _loadedSprites[i].texture, false);
+	}
+
+	// ---- 3. 点击精灵图片切换当前选中项 + 左键拖拽精灵（锚点仅显示，不命中）----
+	const ImVec2 mousePos = ImGui::GetIO().MousePos;
+	if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+	{
+		int hitIdx = -1;
+		for (int i = static_cast<int>(_loadedSprites.size()) - 1; i >= 0; --i)
+		{
+			if (!spriteQuads[i].valid) continue;
+			const ImVec2* q = spriteQuads[i].p;
+			float sign = 0.0f;
+			bool inside = true;
+			for (int e = 0; e < 4; ++e)
+			{
+				const ImVec2& a = q[e];
+				const ImVec2& b = q[(e + 1) % 4];
+				const float cross = (b.x - a.x) * (mousePos.y - a.y) - (b.y - a.y) * (mousePos.x - a.x);
+				if (std::fabs(cross) < 1e-4f) continue;
+				if (sign == 0.0f) sign = (cross > 0.0f) ? 1.0f : -1.0f;
+				else if (((cross > 0.0f) ? 1.0f : -1.0f) != sign)
+				{
+					inside = false;
+					break;
+				}
+			}
+			if (inside)
+			{
+				hitIdx = i;
+				break;
+			}
+		}
+
+		if (hitIdx >= 0 && hitIdx != _activeSpriteIndex)
+		{
+			SelectSprite(hitIdx);
 		}
 	}
+
+	if (LoadedSpriteItem* activeItem = GetActiveSpriteItem())
+	{
+		if (_sprite.visible)
+		{
+			// 锚点仅绘制显示，不参与命中与拖拽
+			const ImVec2 anchorScreen = CamLocalToScreen(_sprite.x, _sprite.y);
+			drawList->AddCircle(anchorScreen, 8.0f, IM_COL32(255, 80, 80, 255), 12, 2.0f);
+			drawList->AddLine(
+				ImVec2(anchorScreen.x - 12.0f, anchorScreen.y),
+				ImVec2(anchorScreen.x + 12.0f, anchorScreen.y),
+				IM_COL32(255, 80, 80, 255), 1.0f);
+			drawList->AddLine(
+				ImVec2(anchorScreen.x, anchorScreen.y - 12.0f),
+				ImVec2(anchorScreen.x, anchorScreen.y + 12.0f),
+				IM_COL32(255, 80, 80, 255), 1.0f);
+
+			if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+			{
+				float ldx = 0.0f;
+				float ldy = 0.0f;
+				ScreenToLocalDelta(ImGui::GetIO().MouseDelta.x, ImGui::GetIO().MouseDelta.y, ldx, ldy);
+
+				_sprite.baseX += ldx;
+				_sprite.baseY += ldy;
+				_sprite.x += ldx;
+				_sprite.y += ldy;
+				UpdateSpriteState();
+			}
+			activeItem->state = _sprite;
+		}
+	}
+
+	drawList->PopClipRect();
+}
+
+void ActionUI::AlignPlistFramesToBase(LoadedSpriteItem& item)
+{
+	if (item.path.empty() || _frameCache.frameCount(item.path) == 0) return;
+
+	item.state.baseX = _sprite.baseX;
+	item.state.baseY = _sprite.baseY;
+	item.state.baseScaleX = _sprite.baseScaleX;
+	item.state.baseScaleY = _sprite.baseScaleY;
+	item.state.baseRotation = _sprite.baseRotation;
+	item.state.baseOpacity = _sprite.baseOpacity;
+	item.state.baseAnchorX = _sprite.baseAnchorX;
+	item.state.baseAnchorY = _sprite.baseAnchorY;
+
+	for (auto& st : item.steps)
+	{
+		st.x = _sprite.baseX;
+		st.y = _sprite.baseY;
+		st.scaleX = _sprite.baseScaleX;
+		st.scaleY = _sprite.baseScaleY;
+		st.rotation = _sprite.baseRotation;
+		st.opacity = _sprite.baseOpacity;
+	}
+
+	_sprite.x = _sprite.baseX;
+	_sprite.y = _sprite.baseY;
+	_sprite.scaleX = _sprite.baseScaleX;
+	_sprite.scaleY = _sprite.baseScaleY;
+	_sprite.rotation = _sprite.baseRotation;
+	_sprite.opacity = _sprite.baseOpacity;
+	_sprite.anchorX = _sprite.baseAnchorX;
+	_sprite.anchorY = _sprite.baseAnchorY;
+	item.state = _sprite;
 }
 
 void ActionUI::DrawRightPanel()
@@ -1205,20 +1412,68 @@ void ActionUI::DrawRightPanel()
 		return;
 	}
 
+	const size_t frameCount = !item->path.empty() ? _frameCache.frameCount(item->path) : 0;
+
+	bool baseDirty = false;
 	bool stateDirty = false;
 
 	ImGui::SeparatorText("Base State (Init)");
-	stateDirty |= ImGui::DragFloat("Base X", &_sprite.baseX, 1.0f);
-	stateDirty |= ImGui::DragFloat("Base Y", &_sprite.baseY, 1.0f);
-	stateDirty |= ImGui::DragFloat("Base ScaleX", &_sprite.baseScaleX, 0.05f, 0.1f, 10.0f);
-	stateDirty |= ImGui::DragFloat("Base ScaleY", &_sprite.baseScaleY, 0.05f, 0.1f, 10.0f);
-	stateDirty |= ImGui::DragFloat("Base Rot", &_sprite.baseRotation, 1.0f, -360.0f, 360.0f);
+	baseDirty |= ImGui::DragFloat("Base X", &_sprite.baseX, 1.0f);
+	baseDirty |= ImGui::DragFloat("Base Y", &_sprite.baseY, 1.0f);
+	baseDirty |= ImGui::DragFloat("Base ScaleX", &_sprite.baseScaleX, 0.05f, 0.1f, 10.0f);
+	baseDirty |= ImGui::DragFloat("Base ScaleY", &_sprite.baseScaleY, 0.05f, 0.1f, 10.0f);
+	baseDirty |= ImGui::DragFloat("Base Rot", &_sprite.baseRotation, 1.0f, -360.0f, 360.0f);
+	baseDirty |= ImGui::DragFloat("Base Anchor X", &_sprite.baseAnchorX, 0.01f, 0.0f, 1.0f, "%.2f");
+	baseDirty |= ImGui::DragFloat("Base Anchor Y", &_sprite.baseAnchorY, 0.01f, 0.0f, 1.0f, "%.2f");
 
 	int baseOp = static_cast<int>(_sprite.baseOpacity);
 	if (ImGui::SliderInt("Base Opacity", &baseOp, 0, 255))
 	{
 		_sprite.baseOpacity = static_cast<uint8_t>(baseOp);
-		stateDirty = true;
+		baseDirty = true;
+	}
+
+	if (baseDirty)
+	{
+		_sprite.baseAnchorX = std::max(0.0f, std::min(_sprite.baseAnchorX, 1.0f));
+		_sprite.baseAnchorY = std::max(0.0f, std::min(_sprite.baseAnchorY, 1.0f));
+		_sprite.anchorX = _sprite.baseAnchorX;
+		_sprite.anchorY = _sprite.baseAnchorY;
+
+		if (frameCount > 0)
+		{
+			AlignPlistFramesToBase(*item);
+		}
+		else
+		{
+			item->state.baseX = _sprite.baseX;
+			item->state.baseY = _sprite.baseY;
+			item->state.baseScaleX = _sprite.baseScaleX;
+			item->state.baseScaleY = _sprite.baseScaleY;
+			item->state.baseRotation = _sprite.baseRotation;
+			item->state.baseOpacity = _sprite.baseOpacity;
+			item->state.baseAnchorX = _sprite.baseAnchorX;
+			item->state.baseAnchorY = _sprite.baseAnchorY;
+			item->state.anchorX = _sprite.anchorX;
+			item->state.anchorY = _sprite.anchorY;
+		}
+
+		if (item->currentTick <= 0 || item->steps.empty())
+		{
+			_sprite.x = _sprite.baseX;
+			_sprite.y = _sprite.baseY;
+			_sprite.scaleX = _sprite.baseScaleX;
+			_sprite.scaleY = _sprite.baseScaleY;
+			_sprite.rotation = _sprite.baseRotation;
+			_sprite.opacity = _sprite.baseOpacity;
+			_sprite.anchorX = _sprite.baseAnchorX;
+			_sprite.anchorY = _sprite.baseAnchorY;
+			item->state = _sprite;
+		}
+		else
+		{
+			stateDirty = true;
+		}
 	}
 
 	ImGui::SeparatorText("Live State (Read-Only)");
@@ -1226,7 +1481,6 @@ void ActionUI::DrawRightPanel()
 	ImGui::Text("Scale: X=%.2f, Y=%.2f", _sprite.scaleX, _sprite.scaleY);
 	ImGui::Text("Rot: %.1f | Opacity: %d", _sprite.rotation, static_cast<int>(_sprite.opacity));
 
-	const size_t frameCount = !item->path.empty() ? _frameCache.frameCount(item->path) : 0;
 	if (frameCount > 0)
 	{
 		ImGui::SeparatorText("Plist Preview");
@@ -1286,7 +1540,12 @@ void ActionUI::DrawRightPanel()
 		{
 			item->selectedStepIndex = static_cast<int>(i);
 			item->manualPreviewFrame = false;
-			item->currentTick = s.tick;
+			int endTick = 0;
+			for (size_t k = 0; k <= i; ++k)
+			{
+				endTick += std::max(1, item->steps[k].tick);
+			}
+			item->currentTick = endTick;
 			stateDirty = true;
 		}
 	}
@@ -1299,17 +1558,13 @@ void ActionUI::DrawRightPanel()
 		ImGui::Text("Name: %s", step.name.c_str());
 		ImGui::Text("Texture: %s", item->name.c_str());
 
-		// 不要让它随着 maxTick 无限翻倍，强制限制在 99999
 		const int dynTickMax = std::min(99999, std::max(10, std::max(item->maxTick * 2, step.tick * 2)));
 		if (ImGui::SliderInt("Tick", &step.tick, 0, dynTickMax))
 		{
-			// ★ 修复 3：强制限制 Step 的 Tick 值
 			step.tick = std::max(0, std::min(step.tick, 99999));
 			RecalcMaxTick();
 			stateDirty = true;
 		}
-
-
 
 		stateDirty |= ImGui::DragFloat("X", &step.x, 1.0f);
 		stateDirty |= ImGui::DragFloat("Y", &step.y, 1.0f);
@@ -1352,40 +1607,50 @@ void ActionUI::DrawRightPanel()
 	}
 	ImGui::EndChild();
 }
+
 void ActionUI::DrawBottomTimeline()
 {
 	LoadedSpriteItem* item = GetActiveSpriteItem();
-	const bool hasTicks = (item && item->maxTick > 0);
-
-	// 1. Play / Pause 按钮
-	ImGui::BeginDisabled(!hasTicks);
-	if (ImGui::Button(item && item->isPlaying ? "Pause" : "Play", ImVec2(60.0f, 30.0f)))
+	bool anyHasTicks = false;
+	bool anyPlaying = false;
+	for (const auto& sp : _loadedSprites)
 	{
-		if (item)
+		if (sp.maxTick > 0) anyHasTicks = true;
+		if (sp.isPlaying) anyPlaying = true;
+	}
+
+	ImGui::BeginDisabled(!anyHasTicks);
+	if (ImGui::Button(anyPlaying ? "Pause" : "Play", ImVec2(60.0f, 30.0f)))
+	{
+		const bool nextPlay = !anyPlaying;
+		for (auto& sp : _loadedSprites)
 		{
-			item->isPlaying = !item->isPlaying;
-			item->manualPreviewFrame = false;
+			sp.manualPreviewFrame = false;
+			if (nextPlay)
+			{
+				if (sp.maxTick > 0) sp.isPlaying = true;
+			}
+			else
+			{
+				sp.isPlaying = false;
+			}
 		}
 	}
 	ImGui::EndDisabled();
 
-	// 2. Speed 输入框（缩短宽度）
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(80.0f);
 	ImGui::DragFloat("Speed", &_playSpeed, 0.1f, 0.1f, 5.0f, "%.2fx");
 
-	// 3. Max 信息紧跟在 Speed 后面（也可以放到最右边，这里顺着排）
 	ImGui::SameLine();
 	ImGui::AlignTextToFramePadding();
 	ImGui::Text("Max: %d", item ? item->maxTick : 0);
 
-	// 4. Tick 滑动条（占据剩余的整行空间）
 	ImGui::SameLine();
 	int maxT = item ? item->maxTick : 0;
 	int curT = item ? item->currentTick : 0;
 	curT = std::max(0, std::min(curT, maxT));
 
-	// 让滑动条自动填满剩余的所有宽度
 	ImGui::SetNextItemWidth(-1.0f);
 	ImGui::BeginDisabled(!item);
 	if (ImGui::SliderInt("##tick_slider", &curT, 0, std::max(0, maxT), "Tick: %d"))
@@ -1398,4 +1663,4 @@ void ActionUI::DrawBottomTimeline()
 		}
 	}
 	ImGui::EndDisabled();
-}
+} 
